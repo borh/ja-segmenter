@@ -142,10 +142,12 @@ fn built_in_scan_matches_custom_rule_scan_across_byte_alignments() {
     for pad in 0..64 {
         for mark in marks.chars() {
             let text = format!(
-                "{}甲乙𠮟{mark}次。「外『内！次』」\r\n{}１．２。？！草……」{}",
+                "{}甲乙𠮟{mark}次。「外『内！次』」\r\n{}１．２。？！草……」{}{}!!!!!!!!!!!!!!!!!!!!{}",
                 "あ".repeat(pad),
                 "a".repeat(96 - pad),
-                "木".repeat(32),
+                "𠮟。".repeat(48),
+                "a".repeat(pad),
+                "木".repeat(12),
             );
             for policy in [QuotePolicy::Simple, QuotePolicy::Keep, QuotePolicy::Split] {
                 let mut expected = Vec::new();

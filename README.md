@@ -96,3 +96,5 @@ Elapsed time includes process startup, segmentation and text output, with memory
 | `keep` | 0.59 | 0.55 | 1,089 | 1,009 |
 | `split` | 0.59 | 0.55 | 1,088 | 1,088 |
 | `attribution` | 0.59 | 0.55 | 1,034 | 969 |
+
+On a synthetic long-line input ending each line with 32 exclamation marks, the AVX2 change after `f016882` improved median throughput 3.12× for the library and 1.81× for the CLI in `simple` mode (21 paired runs).

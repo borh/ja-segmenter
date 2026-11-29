@@ -39,9 +39,14 @@ pub(super) unsafe fn reverse_avx2(line: &str, mut visit: impl FnMut(usize, char,
         );
         let candidates = or(or(ascii, japanese), or(eq(a, 0xef), eq(a, 0xe2)));
         let mut mask = _mm256_movemask_epi8(candidates) as u32;
-        // For punctuation runs the scalar scan reuses each decoded neighbor.
+        // Scan eight blocks at a time in dense punctuation, then retry SIMD for earlier prose.
         if mask.count_ones() > 8 {
-            break;
+            let lo = line.ceil_char_boundary(end.saturating_sub(256));
+            let hi = line.ceil_char_boundary(end);
+            let next = line[hi..].chars().next().unwrap_or('\n');
+            super::reverse_chars(&line[lo..hi], next, |i, c, n| visit(lo + i, c, n));
+            end = lo;
+            continue;
         }
         while mask != 0 {
             let bit = 31 - mask.leading_zeros();
