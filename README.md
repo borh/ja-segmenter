@@ -65,8 +65,8 @@ assert_eq!(parts, ["「待て！戻れ」と言う。", "次へ。"]);
 
 The table compares four configurations of this library (`rust-*`) and 14 external configurations on two development sets. On these inputs, `rust-simple` had the highest measured throughput and `sat-3l-sm` had the highest boundary F1 among systems that aligned every document.
 
-- **Reviews** comprises 77 Quasi Japanese Reviews development documents. Each input joins the original utterances without inserting punctuation or line breaks. The joins supply the reference boundaries.
-- **Diagnostics** comprises 66 ja-senter-benchmark passages covering Wikipedia, web prose, emoji, kaomoji, named entities and line breaks. Each passage uses the suite’s reference boundaries.
+- **Reviews** uses 77 development documents from [Quasi Japanese Reviews](https://github.com/megagonlabs/quasi_japanese_reviews/tree/2a69131592b85d30b33ebb99860b101e9f3c8d27). Each input joins the original utterances without inserting punctuation or line breaks. The joins supply the reference boundaries.
+- **Diagnostics** uses 66 passages from [ja-senter-benchmark](https://github.com/hkiyomaru/ja-senter-benchmark/tree/f4cb5a54f7427c765fa156291eec36e3bdbcd017) covering Wikipedia, web prose, emoji, kaomoji, named entities and line breaks. Each passage uses the suite’s reference boundaries.
 
 F1 measures agreement on internal sentence boundaries, pooled across documents after ignoring whitespace. **Aligned** counts documents whose predicted spans preserve the source text in order. F1 uses only aligned documents. For systems with different coverage, compare F1 on their shared document IDs. A dash indicates that incomplete coverage precluded a whole-corpus throughput measurement.
 
