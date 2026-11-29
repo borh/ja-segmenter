@@ -61,7 +61,7 @@ assert_eq!(parts, ["「待て！戻れ」と言う。", "次へ。"]);
 
 ## Japanese sentence segmentation benchmark
 
-We scored internal sentence boundaries on 77 development reviews from [Quasi Japanese Reviews](https://github.com/megagonlabs/quasi_japanese_reviews/tree/2a69131592b85d30b33ebb99860b101e9f3c8d27) and 66 diagnostic passages from [ja-senter-benchmark](https://github.com/hkiyomaru/ja-senter-benchmark/tree/f4cb5a54f7427c765fa156291eec36e3bdbcd017). Review boundaries are the joins between original utterances. Micro-F1 covers only documents whose predicted spans align with the input. A dash marks incomplete coverage.
+We scored internal sentence boundaries on 77 development reviews from [Quasi Japanese Reviews](https://github.com/megagonlabs/quasi_japanese_reviews/tree/2a69131592b85d30b33ebb99860b101e9f3c8d27) and 66 diagnostic passages from [ja-senter-benchmark](https://github.com/hkiyomaru/ja-senter-benchmark/tree/f4cb5a54f7427c765fa156291eec36e3bdbcd017). Each review is stored as a sequence of utterances. We combine them without adding punctuation or spaces and score how well each segmenter recovers the original breaks. Micro-F1 covers only documents whose predicted spans align with the input. A dash marks incomplete coverage.
 
 Throughput measures warm, single-document segmentation on one hardware thread on a Ryzen 9 7950X3D (3D V-Cache chiplet). [Benchmark script](scripts/benchmark_segmenters.py) · [Dependency versions](scripts/segmenter-benchmark-requirements.txt)
 
