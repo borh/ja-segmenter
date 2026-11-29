@@ -15,7 +15,7 @@ Sentences (default)
   simple       Suppress 。 inside corner quotes. Internal ！ and ？ can end a sentence.
   keep         Keep matched 「…」 and 『…』 intact on the same line.
   split        Apply sentence punctuation rules inside corner quotes too.
-  attribution  Like keep, but a short quotation can join a reporting clause on the next line.
+  attribution  Keep matched quotes intact and join a short quote to a reporting clause on the next line.
 
   --spans      Write start and exclusive end UTF-8 byte offsets, separated by a tab.
                Use spans when a sentence can contain a newline.
@@ -24,7 +24,7 @@ Sentences (default)
 Other commands
   paragraphs   Split at whitespace-only lines and keep line breaks within a paragraph.
   delimiters   Split after each literal delimiter, keeping it with the preceding text.
-               When delimiters start at the same position, the longest wins.
+               Use the longest delimiter when several start at the same position.
 
 Examples
   ja-segmenter sentences keep < novel.txt

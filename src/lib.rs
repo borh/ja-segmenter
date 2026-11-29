@@ -309,7 +309,7 @@ pub fn paragraphs<'a>(text: &'a str, mut emit: impl FnMut(&'a str)) {
     emit_trimmed(&text[start..], &mut emit);
 }
 
-/// Reusable literal boundaries. At an overlap the longest delimiter at the earliest position wins.
+/// Reusable literal boundaries. Match the earliest delimiter, selecting the longest match at that position.
 pub struct Delimiters(AhoCorasick);
 
 impl Delimiters {
@@ -323,7 +323,7 @@ impl Delimiters {
         Ok(Self(matcher))
     }
 
-    /// Retains each delimiter at the end of its segment.
+    /// Retains each delimiter at the end of the preceding text.
     pub fn split<'a>(&self, text: &'a str, mut emit: impl FnMut(&'a str)) {
         let mut start = 0;
         for m in self.0.find_iter(text) {
