@@ -19,7 +19,20 @@ The example prints two sentences. The `keep` mode preserves the quotation inside
 次へ。
 ```
 
-Use `sentences attribution --spans` for source offsets when a quotation and its reporting clause span two lines. Each output row gives a start byte and an exclusive end byte in the original UTF-8 input. The CLI also supports blank-line paragraphs and literal delimiters.
+In this example, `「帰る」` is on one line and `と言った。` (“said”) begins the next. The `attribution` mode keeps them together as one sentence. Add `--spans` to see where each sentence starts and ends in the original text.
+
+```sh
+printf '「帰る」\nと言った。次へ。' | nix run . -- sentences attribution --spans
+```
+
+```text
+0	28
+28	37
+```
+
+Each row gives a UTF-8 byte range with an exclusive end. The first sentence includes the newline. The second sentence, `次へ。`, starts at byte 28.
+
+The CLI also supports blank-line paragraphs and literal delimiters.
 
 In Rust, the callback receives slices of the input.
 
