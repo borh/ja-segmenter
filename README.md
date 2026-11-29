@@ -94,3 +94,16 @@ Each run used one hardware thread on the Ryzen 9 7950X3D’s 3D V-Cache chiplet.
 Both Node configurations used Node 24.22.2 with ICU 78.3. We ran Bunkai in rules-only mode with Janome 0.5.2. GiNZA ran the full `ja_ginza` 5.3.0 model. The spaCy baseline used a blank Japanese pipeline (`spacy.blank("ja")`) with the rule-based `sentencizer` component. Both spaCy configurations used spaCy 3.8.18, SudachiPy 0.6.11 and SudachiDict-core 20260723. SentSplit used python-crfsuite 0.9.12. Sengiri used mecab-python3 1.0.12, IPADIC 1.0.0 and emoji 2.16.0.
 
 SaT ran on CPU with ONNX Runtime 1.32.0, tokenizers 0.23.3 and a split threshold of 0.25. [Model revision](https://huggingface.co/segment-any-text/sat-3l-sm/tree/137da054051ad9f1eac42025f758db4ac9f22535) · [Tokenizer revision](https://huggingface.co/FacebookAI/xlm-roberta-base/tree/e73636d4f797dec63c3081bb6ed5c7b0bb3f2089)
+
+## CLI performance
+
+We timed the release executable from launch to exit, including UTF-8 validation, segmentation and writing sentence text to stdout. Each invocation used one hardware thread on the same 3D V-Cache chiplet, with stdin and stdout redirected to memory-backed files.
+
+| Sentence mode | Reviews, one copy (ms) | Diagnostics, one copy (ms) | Reviews, 256 copies (MB/s) | Diagnostics, 256 copies (MB/s) |
+|---|---:|---:|---:|---:|
+| `simple` | 0.58 | 0.54 | 1,552 | 1,095 |
+| `keep` | 0.61 | 0.56 | 1,286 | 922 |
+| `split` | 0.58 | 0.54 | 1,562 | 1,105 |
+| `attribution` | 0.61 | 0.56 | 1,219 | 880 |
+
+Each document was followed by a blank line. One copy totaled 67,900 bytes for Reviews and 22,957 bytes for Diagnostics. For bulk throughput we repeated each input 256 times within a single invocation. Results are medians of 21 invocations per mode and input size after one warm-up. We checked the output against the concatenated results of processing each document separately.
