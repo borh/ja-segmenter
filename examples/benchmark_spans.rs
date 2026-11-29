@@ -6,9 +6,8 @@ use std::time::Instant;
 fn main() -> io::Result<()> {
     let mode = std::env::args().nth(1).expect("supply a sentence mode");
     let policy = match mode.as_str() {
-        "simple" => QuotePolicy::Simple,
-        "keep" | "attribution" => QuotePolicy::Keep,
-        "split" => QuotePolicy::Split,
+        "keep-quotes" | "keep-quotes+join" => QuotePolicy::Keep,
+        "split-quotes" | "split-quotes+join" => QuotePolicy::Split,
         _ => panic!("unknown sentence mode"),
     };
     let mut input = Vec::new();
@@ -29,8 +28,8 @@ fn main() -> io::Result<()> {
             let offset = s.as_ptr() as usize - text.as_ptr() as usize;
             spans.push((offset, offset + s.len()));
         };
-        if mode == "attribution" {
-            rules.split_with_attribution(text, emit);
+        if mode.ends_with("+join") {
+            rules.split_with_attribution(text, policy, emit);
         } else {
             rules.split_with_quotes(text, policy, emit);
         }

@@ -1,34 +1,39 @@
-use ja_segmenter::{Delimiters, QuotePolicy, SentenceRules, paragraphs, sentence_chunks};
+use ja_segmenter::{Delimiters, ParagraphMode, QuotePolicy, SentenceRules, sentence_chunks};
 use std::io::{self, IsTerminal, Read, Write};
 use std::num::NonZeroUsize;
 
-const USAGE: &str = "ja-segmenter [sentences [simple|keep|split|attribution] [--spans] [--threads N] | paragraphs | delimiters STRING...] < input.txt";
+const USAGE: &str = "ja-segmenter [sentences [split-quotes|keep-quotes] [--join-attribution] [--spans] [--threads N] | paragraphs [blank-line|line|indented] | delimiters STRING...] < input.txt";
 
 const HELP: &str = r#"Split Japanese UTF-8 text from standard input and write the segments to standard output.
 
 Usage
-  ja-segmenter [sentences [MODE] [--spans] [--threads N]] < input.txt
-  ja-segmenter paragraphs < input.txt
+  ja-segmenter [sentences [MODE] [--join-attribution] [--spans] [--threads N]] < input.txt
+  ja-segmenter paragraphs [MODE] < input.txt
   ja-segmenter delimiters STRING... < input.txt
 
 Sentences (default)
-  simple       Suppress 。 inside corner quotes. Internal ！ and ？ can end a sentence.
-  keep         Keep matched 「…」 and 『…』 intact on the same line.
-  split        Apply sentence punctuation rules inside corner quotes too.
-  attribution  Keep matched quotes intact and join a short quote to a reporting clause on the next line.
+  split-quotes Apply sentence punctuation rules inside corner quotes too (default).
+  keep-quotes  Keep matched 「…」 and 『…』 intact on the same line.
+
+  --join-attribution  Join a short quote to a likely reporting clause on the next line.
 
   --spans      Write start and exclusive end UTF-8 byte offsets, separated by a tab.
                Use spans when a sentence can contain a newline.
   --threads N  Use up to N workers on large inputs, preserving order (default 1).
 
+Paragraphs
+  blank-line   Separate paragraphs at whitespace-only lines (default).
+  line         Treat each nonblank line as one paragraph.
+  indented     Start a paragraph at a line beginning with an ideographic space (U+3000)
+               or after a blank line. Keep other line breaks inside the paragraph.
+
 Other commands
-  paragraphs   Split at whitespace-only lines and keep line breaks within a paragraph.
   delimiters   Split after each literal delimiter, keeping it with the preceding text.
                Use the longest delimiter when several start at the same position.
 
 Examples
-  ja-segmenter sentences keep < novel.txt
-  ja-segmenter sentences attribution --spans < dialogue.txt
+  ja-segmenter sentences keep-quotes < novel.txt
+  ja-segmenter sentences --join-attribution --spans < dialogue.txt
   ja-segmenter delimiters '。' '！？' < notes.txt"#;
 
 fn write_sentences(
@@ -59,7 +64,7 @@ fn write_sentences(
     };
     let rules = SentenceRules::default();
     if attribution {
-        rules.split_with_attribution(chunk, emit);
+        rules.split_with_attribution(chunk, quotes, emit);
     } else {
         rules.split_with_quotes(chunk, quotes, &mut emit);
     }
@@ -107,10 +112,11 @@ fn parallel_sentences(
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args().skip(1);
     let mode = args.next().unwrap_or_else(|| "sentences".into());
-    let mut quotes = QuotePolicy::Simple;
+    let mut quotes = QuotePolicy::default();
     let mut attribution = false;
     let mut spans = false;
     let mut workers = None;
+    let mut paragraph_mode = ParagraphMode::default();
     let delimiters = match mode.as_str() {
         "--help" | "-h" => {
             println!("{HELP}");
@@ -121,18 +127,14 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             let mut args = args.peekable();
             if args.peek().is_some_and(|arg| !arg.starts_with("--")) {
                 quotes = match args.next().as_deref() {
-                    Some("simple") => QuotePolicy::Simple,
-                    Some("keep") => QuotePolicy::Keep,
-                    Some("split") => QuotePolicy::Split,
-                    Some("attribution") => {
-                        attribution = true;
-                        QuotePolicy::Keep
-                    }
+                    Some("keep-quotes") => QuotePolicy::Keep,
+                    Some("split-quotes") => QuotePolicy::Split,
                     _ => return Err(USAGE.into()),
                 };
             }
             while let Some(arg) = args.next() {
                 match arg.as_str() {
+                    "--join-attribution" if !attribution => attribution = true,
                     "--spans" if !spans => spans = true,
                     "--threads" if workers.is_none() => {
                         workers = Some(
@@ -146,7 +148,18 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             }
             None
         }
-        "paragraphs" if args.next().is_none() => None,
+        "paragraphs" => {
+            paragraph_mode = match args.next().as_deref() {
+                None | Some("blank-line") => ParagraphMode::BlankLine,
+                Some("line") => ParagraphMode::Line,
+                Some("indented") => ParagraphMode::Indented,
+                _ => return Err(USAGE.into()),
+            };
+            if args.next().is_some() {
+                return Err(USAGE.into());
+            }
+            None
+        }
         _ => return Err(USAGE.into()),
     };
     let mut input = Vec::new();
@@ -204,7 +217,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         if let Some(d) = delimiters {
             d.split(text, emit);
         } else {
-            paragraphs(text, emit);
+            paragraph_mode.split(text, emit);
         }
         result?;
     }

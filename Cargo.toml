@@ -11,3 +11,6 @@ aho-corasick = "1"
 itoa = "1"
 memchr = "2"
 simdutf8 = "0.1.5"
+
+[dev-dependencies]
+hegeltest = "0.54.2"

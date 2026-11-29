@@ -2,16 +2,19 @@
 
 #[cfg(target_arch = "x86_64")]
 mod candidates;
+#[cfg(target_arch = "aarch64")]
+mod neon;
 
 use aho_corasick::{AhoCorasick, MatchKind};
 use memchr::memchr_iter;
 
 /// Handling of sentence punctuation inside Japanese corner quotes on one physical line.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub enum QuotePolicy {
-    /// A nested 。 is suppressed while an internal ！ or ？ can end a sentence.
-    Simple,
+    /// Keep matched corner quotations intact.
     Keep,
+    /// Apply sentence punctuation rules inside corner quotations too.
+    #[default]
     Split,
 }
 
@@ -74,21 +77,36 @@ fn alnum(c: char) -> bool {
     c.is_ascii_alphanumeric() || matches!(c, '０'..='９'|'ａ'..='ｚ'|'Ａ'..='Ｚ')
 }
 
-/// Calls emit for each sentence using the simple punctuation and quotation rules.
+fn abbreviation_before(prefix: &[u8], next: char) -> bool {
+    match next {
+        ',' | '、' | '，' => prefix.last().is_some_and(u8::is_ascii_alphabetic),
+        'の' | 'に' | 'は' | 'を' | 'が' | 'で' | 'と' | 'も' | 'へ' => {
+            matches!(prefix, [.., first, b'.', last] if first.is_ascii_alphabetic() && last.is_ascii_alphabetic())
+        }
+        _ => false,
+    }
+}
+
+/// Calls emit for each sentence using the same punctuation rules inside and outside corner quotes.
 pub fn sentences<'a>(text: &'a str, emit: impl FnMut(&'a str)) {
     SentenceRules::default().split(text, emit);
 }
 
 impl SentenceRules<'_> {
     pub fn split<'a>(&self, text: &'a str, emit: impl FnMut(&'a str)) {
-        self.split_with_quotes(text, QuotePolicy::Simple, emit)
+        self.split_with_quotes(text, QuotePolicy::default(), emit)
     }
 
-    /// Keeps matched quotations intact and joins a following reporting onset across one newline.
+    /// Applies the selected quotation policy and joins a following reporting onset across one newline.
     /// Emitted slices retain the original bytes, including whitespace inside a joined sentence.
-    pub fn split_with_attribution<'a>(&self, text: &'a str, mut emit: impl FnMut(&'a str)) {
+    pub fn split_with_attribution<'a>(
+        &self,
+        text: &'a str,
+        policy: QuotePolicy,
+        mut emit: impl FnMut(&'a str),
+    ) {
         let mut pending: Option<std::ops::Range<usize>> = None;
-        self.split_with_quotes(text, QuotePolicy::Keep, |segment| {
+        self.split_with_quotes(text, policy, |segment| {
             let start = segment.as_ptr() as usize - text.as_ptr() as usize;
             let end = start + segment.len();
             if let Some(span) = &mut pending
@@ -123,6 +141,15 @@ impl SentenceRules<'_> {
         let mut distances = Vec::new();
         #[cfg(target_arch = "x86_64")]
         let vector_scan = self.additional_endings.is_empty() && is_x86_feature_detected!("avx2");
+        #[cfg(target_arch = "x86_64")]
+        let vbmi = is_x86_feature_detected!("avx512vbmi") && is_x86_feature_detected!("avx512bw");
+        #[cfg(target_arch = "x86_64")]
+        let min_vector_bytes = if vbmi { 24 } else { 64 };
+        #[cfg(target_arch = "aarch64")]
+        let vector_scan =
+            self.additional_endings.is_empty() && std::arch::is_aarch64_feature_detected!("neon");
+        #[cfg(target_arch = "aarch64")]
+        let min_vector_bytes = 32;
         for end in memchr_iter(b'\n', text.as_bytes()).chain([text.len()]) {
             let line = &text[base..end];
             let mut need_quote_pairs = policy == QuotePolicy::Keep;
@@ -138,11 +165,8 @@ impl SentenceRules<'_> {
                         quoted_spans(line, &mut spans, &mut stack);
                         need_quote_pairs = false;
                     }
-                    '「' | '『' | '」' | '』' if policy != QuotePolicy::Simple => {}
-                    ')' | '）' | '」' | '』' | '】' | '］' | '〕' | '〉' | '》' => {
-                        depth += 1
-                    }
-                    '(' | '（' | '「' | '『' | '【' | '［' | '〔' | '〈' | '《' => {
+                    ')' | '）' | '】' | '］' | '〕' | '〉' | '》' => depth += 1,
+                    '(' | '（' | '【' | '［' | '〔' | '〈' | '《' => {
                         depth = depth.saturating_sub(1)
                     }
                     c if self.ending(c) => {
@@ -185,6 +209,8 @@ impl SentenceRules<'_> {
                                                         | '九'
                                                         | '十'
                                             )))
+                                        || (c == '.'
+                                            && abbreviation_before(&line.as_bytes()[..i], next))
                                         || (matches!(c, '！' | '？')
                                             && self.continuations.contains(next))
                                         || (alnum(prev) && alnum(next))
@@ -201,15 +227,20 @@ impl SentenceRules<'_> {
                     _ => {}
                 }
             };
-            #[cfg(target_arch = "x86_64")]
-            let vectorized = vector_scan && line.len() >= 64;
-            #[cfg(not(target_arch = "x86_64"))]
+            #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+            let vectorized = vector_scan && line.len() >= min_vector_bytes;
+            #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
             let vectorized = false;
             if vectorized {
                 #[cfg(target_arch = "x86_64")]
-                // The runtime check above establishes AVX2 support.
+                // Dispatch requires AVX2 and checks both optional AVX-512 features.
                 unsafe {
-                    candidates::reverse_avx2(line, visit)
+                    candidates::reverse_avx2(line, vbmi, visit)
+                }
+                #[cfg(target_arch = "aarch64")]
+                // Dispatch requires NEON support.
+                unsafe {
+                    neon::reverse_neon(line, visit)
                 }
             } else {
                 reverse_chars(line, '\n', visit);
@@ -318,16 +349,45 @@ fn emit_trimmed<'a>(s: &'a str, emit: &mut impl FnMut(&'a str)) {
 }
 
 /// Splits at whitespace-only lines, preserving line endings inside paragraphs.
-pub fn paragraphs<'a>(text: &'a str, mut emit: impl FnMut(&'a str)) {
-    let (mut start, mut line) = (0, 0);
-    for end in memchr_iter(b'\n', text.as_bytes()) {
-        if text[line..end].trim().is_empty() {
-            emit_trimmed(&text[start..line], &mut emit);
-            start = end + 1;
+pub fn paragraphs<'a>(text: &'a str, emit: impl FnMut(&'a str)) {
+    ParagraphMode::BlankLine.split(text, emit);
+}
+
+/// Physical layout convention used to identify paragraphs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ParagraphMode {
+    /// A whitespace-only line separates paragraphs.
+    #[default]
+    BlankLine,
+    /// Each nonblank physical line forms one paragraph.
+    Line,
+    /// A blank line separates paragraphs, and a line starting with U+3000 starts another.
+    Indented,
+}
+
+impl ParagraphMode {
+    /// Emits trimmed source slices, preserving line breaks inside each paragraph.
+    pub fn split<'a>(self, text: &'a str, mut emit: impl FnMut(&'a str)) {
+        if self == Self::Line {
+            for line in text.lines() {
+                emit_trimmed(line, &mut emit);
+            }
+            return;
         }
-        line = end + 1;
+        let mut start = 0;
+        let mut offset = 0;
+        for line in text.split_inclusive('\n') {
+            if line.trim_start().is_empty() {
+                emit_trimmed(&text[start..offset], &mut emit);
+                start = offset + line.len();
+            } else if self == Self::Indented && line.starts_with('\u{3000}') {
+                emit_trimmed(&text[start..offset], &mut emit);
+                start = offset;
+            }
+            offset += line.len();
+        }
+        emit_trimmed(&text[start..], &mut emit);
     }
-    emit_trimmed(&text[start..], &mut emit);
 }
 
 /// Reusable literal boundaries. Match the earliest delimiter, selecting the longest match at that position.

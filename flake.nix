@@ -9,6 +9,7 @@
       eachSystem = nixpkgs.lib.genAttrs [
         "x86_64-linux"
         "aarch64-linux"
+        "aarch64-darwin"
       ];
       manifest = (builtins.fromTOML (builtins.readFile ./Cargo.toml)).package;
     in
@@ -47,6 +48,11 @@
           pkgs = nixpkgs.legacyPackages.${system};
         in
         {
+          pgo = pkgs.mkShell {
+            inputsFrom = [ self.devShells.${system}.default ];
+            packages = [ pkgs.python3 ];
+            LLVM_PROFDATA = pkgs.lib.getExe' pkgs.rustc.llvmPackages.llvm "llvm-profdata";
+          };
           default = pkgs.mkShell {
             packages = with pkgs; [
               cargo

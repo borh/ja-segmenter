@@ -4,7 +4,7 @@ use ja_segmenter::{Delimiters, paragraphs, sentences};
 fn sentence_context() {
     for (input, expected) in [
         ("。。。", vec!["。", "。。"]),
-        ("「一。二」例。次", vec!["「一。二」例。", "次"]),
+        ("「一。二」例。次", vec!["「一。", "二」例。", "次"]),
         ("１．例！笑…まだ。\na.b", vec!["１．例！笑…まだ。", "a.b"]),
         ("前。後）末。次", vec!["前。後）末。", "次"]),
     ] {
@@ -58,11 +58,6 @@ fn quotation_scope_and_attribution() {
             vec!["彼は「待て！", "戻れ。", "今だ」と言う。", "次"],
         ),
         (
-            Simple,
-            "彼は「待て！戻れ。今だ」と言う。次",
-            vec!["彼は「待て！", "戻れ。今だ」と言う。", "次"],
-        ),
-        (
             Keep,
             "「外『中！次』。後！」と。次",
             vec!["「外『中！次』。後！」と。", "次"],
@@ -89,7 +84,11 @@ fn quotation_scope_and_attribution() {
 fn attribution_keeps_source_whitespace_and_distinguishes_connectives() {
     let input = "「帰る」\r\n　と言った。\n「待つ」\nところが、日が暮れた。\n『別』\n\nと答えた。";
     let mut sentences = Vec::new();
-    ja_segmenter::SentenceRules::default().split_with_attribution(input, |s| sentences.push(s));
+    ja_segmenter::SentenceRules::default().split_with_attribution(
+        input,
+        ja_segmenter::QuotePolicy::Keep,
+        |s| sentences.push(s),
+    );
     assert_eq!(
         sentences,
         [
@@ -103,12 +102,32 @@ fn attribution_keeps_source_whitespace_and_distinguishes_connectives() {
 }
 
 #[test]
+fn attribution_can_join_the_last_segment_of_a_split_quotation() {
+    let input = "彼は「待て。戻れ」\nと言った。次へ。";
+    let rules = ja_segmenter::SentenceRules::default();
+    for (policy, expected) in [
+        (
+            ja_segmenter::QuotePolicy::Split,
+            vec!["彼は「待て。", "戻れ」\nと言った。", "次へ。"],
+        ),
+        (
+            ja_segmenter::QuotePolicy::Keep,
+            vec!["彼は「待て。戻れ」\nと言った。", "次へ。"],
+        ),
+    ] {
+        let mut actual = Vec::new();
+        rules.split_with_attribution(input, policy, |s| actual.push(s));
+        assert_eq!(actual, expected);
+    }
+}
+
+#[test]
 fn attribution_cli_reports_utf8_offsets() {
     use std::io::Write;
     use std::process::{Command, Stdio};
 
     let mut child = Command::new(env!("CARGO_BIN_EXE_ja-segmenter"))
-        .args(["sentences", "attribution", "--spans"])
+        .args(["sentences", "--join-attribution", "--spans"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
@@ -149,7 +168,7 @@ fn built_in_scan_matches_custom_rule_scan_across_byte_alignments() {
                 "a".repeat(pad),
                 "木".repeat(12),
             );
-            for policy in [QuotePolicy::Simple, QuotePolicy::Keep, QuotePolicy::Split] {
+            for policy in [QuotePolicy::Keep, QuotePolicy::Split] {
                 let mut expected = Vec::new();
                 let mut actual = Vec::new();
                 general.split_with_quotes(&text, policy, |s| expected.push(s));
@@ -180,17 +199,21 @@ fn independent_sentence_chunks_preserve_source_spans_and_attribution() {
         additional_endings: "♪",
         ..Default::default()
     };
-    for mode in ["simple", "keep", "split", "attribution"] {
+    for (policy, join) in [
+        (QuotePolicy::Keep, false),
+        (QuotePolicy::Split, false),
+        (QuotePolicy::Keep, true),
+        (QuotePolicy::Split, true),
+    ] {
         let scan = |chunks: Vec<&str>| {
             let mut spans = Vec::new();
             for chunk in chunks {
                 let emit =
                     |s: &str| spans.push((s.as_ptr() as usize - text.as_ptr() as usize, s.len()));
-                match mode {
-                    "attribution" => rules.split_with_attribution(chunk, emit),
-                    "keep" => rules.split_with_quotes(chunk, QuotePolicy::Keep, emit),
-                    "split" => rules.split_with_quotes(chunk, QuotePolicy::Split, emit),
-                    _ => rules.split(chunk, emit),
+                if join {
+                    rules.split_with_attribution(chunk, policy, emit);
+                } else {
+                    rules.split_with_quotes(chunk, policy, emit);
                 }
             }
             spans
@@ -199,7 +222,7 @@ fn independent_sentence_chunks_preserve_source_spans_and_attribution() {
         for size in 1..=text.len() + 1 {
             let chunks: Vec<_> = sentence_chunks(text, NonZeroUsize::new(size).unwrap()).collect();
             assert_eq!(chunks.concat(), text);
-            assert_eq!(scan(chunks), expected, "mode {mode}, target {size}");
+            assert_eq!(scan(chunks), expected, "target {size}");
         }
     }
 }
@@ -212,7 +235,7 @@ fn cli_rejects_invalid_utf8_before_emitting_any_segments() {
     let mut input = "甲。乙。\n".repeat(40000).into_bytes();
     input.push(0xff);
     let mut child = Command::new(env!("CARGO_BIN_EXE_ja-segmenter"))
-        .args(["sentences", "simple", "--threads", "4"])
+        .args(["sentences", "split-quotes", "--threads", "4"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -223,4 +246,88 @@ fn cli_rejects_invalid_utf8_before_emitting_any_segments() {
     assert!(!result.status.success());
     assert!(result.stdout.is_empty());
     assert!(String::from_utf8_lossy(&result.stderr).contains("valid UTF-8"));
+}
+
+#[test]
+fn latin_abbreviations_before_particles_and_commas() {
+    for input in [
+        "担当はA.B.の研究員。次。",
+        "候補はAb.、Cd.，Ef.。次。",
+        "担当はPh.D.である。次。",
+    ] {
+        let mut parts = Vec::new();
+        sentences(input, |s| parts.push(s));
+        assert_eq!(parts, [input.strip_suffix("次。").unwrap(), "次。"]);
+    }
+    let mut parts = Vec::new();
+    sentences("It ended.ここから。A.B. Next.", |s| parts.push(s));
+    assert_eq!(parts, ["It ended.", "ここから。", "A.B.", "Next."]);
+}
+
+#[test]
+fn threaded_cli_preserves_attribution_text_and_global_offsets() {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+
+    let quote = "「行く」";
+    let report = "\r\n　と答えた。";
+    let half = 300 * 1024;
+    let mut text = "a".repeat(half - quote.len() - 1);
+    text.push('\n');
+    text.push_str(quote);
+    assert_eq!(text.len(), half);
+    text.push_str(report);
+    text.push('\n');
+    text.push_str(&"b".repeat(half - report.len() - 1));
+
+    let output = |threads, spans| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_ja-segmenter"));
+        command.args(["sentences", "--join-attribution", "--threads", threads]);
+        if spans {
+            command.arg("--spans");
+        }
+        let mut child = command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(text.as_bytes())
+            .unwrap();
+        let result = child.wait_with_output().unwrap();
+        assert!(result.status.success());
+        result.stdout
+    };
+    for spans in [false, true] {
+        let serial = output("1", spans);
+        assert!(!serial.is_empty());
+        assert_eq!(serial, output("2", spans));
+    }
+}
+
+#[test]
+fn paragraph_boundaries_follow_the_selected_layout() {
+    use ja_segmenter::ParagraphMode;
+    let input = "\r\n甲。乙。\r\n 折返し\r\n　丙。\r\n続き\r\n　\r\n\n丁\n　末尾";
+    for (mode, expected) in [
+        (
+            ParagraphMode::BlankLine,
+            vec!["甲。乙。\r\n 折返し\r\n　丙。\r\n続き", "丁\n　末尾"],
+        ),
+        (
+            ParagraphMode::Line,
+            vec!["甲。乙。", "折返し", "丙。", "続き", "丁", "末尾"],
+        ),
+        (
+            ParagraphMode::Indented,
+            vec!["甲。乙。\r\n 折返し", "丙。\r\n続き", "丁", "末尾"],
+        ),
+    ] {
+        let mut actual = Vec::new();
+        mode.split(input, |s| actual.push(s));
+        assert_eq!(actual, expected, "{mode:?}");
+    }
 }

@@ -1,6 +1,10 @@
 import hashlib
 import json
 import re
+import subprocess
+import tempfile
+from pathlib import Path
+from statistics import median
 
 
 def boundaries(parts):
@@ -24,10 +28,10 @@ def read_records(path, split, policy):
         return validate_records(map(json.loads, stream), split, policy)
 
 
-def validate_records(rows, split, policy, reference_keys=("simple", "keep", "split", "attribution")):
+def validate_records(rows, split, policy, reference_keys=None):
     records = []
     seen_ids = set()
-    partitions = {}
+    partitions: dict[tuple[str, str], str] = {}
     for n, row in enumerate(rows, 1):
         for key in ("id", "group", "source", "input"):
             if not isinstance(row.get(key), str) or not row[key].strip():
@@ -39,7 +43,7 @@ def validate_records(rows, split, policy, reference_keys=("simple", "keep", "spl
             if partitions.setdefault(identity, row["split"]) != row["split"]:
                 raise ValueError(f"row {n}: group or text crosses splits")
         refs = row["references"]
-        if not isinstance(refs, dict) or refs.keys() - set(reference_keys):
+        if not isinstance(refs, dict) or (reference_keys is not None and refs.keys() - set(reference_keys)):
             raise ValueError(f"row {n}: invalid reference policies")
         for parts in refs.values():
             if (not isinstance(parts, list) or not parts
@@ -86,3 +90,20 @@ def project(text, spans):
     if text[cursor:].strip():
         raise ValueError("missing sentence at end of passage")
     return raw, boundaries(parts)[1]
+
+
+def measure_memory(command, *, input=None, stdin=None, stdout=None):
+    """Measure median Linux peak RSS over three fresh processes, outside timed rounds."""
+    with tempfile.TemporaryDirectory() as directory:
+        report = Path(directory) / "peak-rss"
+        samples = []
+        for _ in range(3):
+            if stdin is not None:
+                stdin.seek(0)
+            if stdout is not None:
+                stdout.seek(0)
+                stdout.truncate()
+            subprocess.run(["time", "-f", "%M", "-o", report, "--", *command], check=True,
+                           input=input, stdin=stdin, stdout=subprocess.DEVNULL if stdout is None else stdout)
+            samples.append(int(report.read_text().strip()))
+    return {"peak_rss_kib": median(samples), "peak_rss_samples_kib": samples}

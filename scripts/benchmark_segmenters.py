@@ -2,28 +2,37 @@
 
 From the repository root, build the Rust worker and run the four library modes:
     cargo build --locked --release --example benchmark_spans
-    python3 scripts/benchmark_segmenters.py CORPUS --systems rust-simple rust-keep rust-split rust-attribution
+    python3 scripts/benchmark_segmenters.py CORPUS --systems rust-split-quotes rust-keep-quotes rust-split-quotes+join rust-keep-quotes+join
 
 External adapters require the packages for the selected systems. Use --help for options.
 """
 
 import argparse
 import hashlib
-from collections import defaultdict
-from importlib.metadata import version
+import itertools
 import json
 import os
-from pathlib import Path
 import platform
 import random
-from statistics import median
 import subprocess
 import sys
 import time
+from collections import defaultdict
+from importlib.metadata import version
+from pathlib import Path
+from statistics import median
 
-from benchmark_support import boundaries, bunkai_spans, digest, project, read_records, validate_records
+from benchmark_support import (
+    boundaries,
+    bunkai_spans,
+    digest,
+    measure_memory,
+    project,
+    read_records,
+    validate_records,
+)
 
-RUST = tuple(f"rust-{m}" for m in ("simple", "keep", "split", "attribution"))
+RUST = tuple(f"rust-{mode}{suffix}" for mode in ("split-quotes", "keep-quotes") for suffix in ("", "+join"))
 NODE = ("intl-ja", "sentence-splitter")
 EXTERNAL = ("bunkai", "ginza", "spacy-sentencizer", "pysbd", "ja-sentence-segmenter", "sentencex", "sentsplit",
             "rhoknp", "hasami", "sengiri")
@@ -103,13 +112,17 @@ def load_external(name, sat_dir):
     raise ValueError(name)
 
 
-def native_batch(binary, name, docs):
+def native_frame(docs):
     frame = bytearray()
     for row in docs:
         data = row["input"].encode()
         frame.extend(len(data).to_bytes(8, "little"))
         frame.extend(data)
-    output = subprocess.check_output([binary, name.removeprefix("rust-")], input=frame)
+    return frame
+
+
+def native_batch(binary, name, docs):
+    output = subprocess.check_output([binary, name.removeprefix("rust-")], input=native_frame(docs))
     results = []
     for row, line in zip(docs, output.splitlines(), strict=True):
         elapsed, *items = line.split()
@@ -150,7 +163,7 @@ def restore_gold(text, parts):
             if count in cuts:
                 offsets.append(i + 1)
     offsets.append(len(text))
-    return [text[a:b] for a, b in zip(offsets, offsets[1:])]
+    return [text[a:b] for a, b in itertools.pairwise(offsets)]
 
 
 def references(path, split, policy):
@@ -168,8 +181,8 @@ def references(path, split, policy):
                 r = json.loads(line)
                 parts = [u["text"] for u in r["utterances"] if u["text"]]
                 key = r["docid"]["id"]
-                rows.append(dict(id=key, group=key, source=source, split=r["purpose"],
-                                 input="".join(parts), references={reference: parts}))
+                rows.append({"id": key, "group": key, "source": source, "split": r["purpose"],
+                                 "input": "".join(parts), "references": {reference: parts}})
     else:
         reference = "published"
         for source in ("wikipedia", "cc100", "emoji", "kaomoji", "named_entity", "new_line"):
@@ -179,20 +192,20 @@ def references(path, split, policy):
                 r = json.loads(line)
                 parts = restore_gold(r["input"], r["output"])
                 key = f"{source}/{index}"
-                rows.append(dict(id=key, group=key, source=source, split="dev",
-                                 input=r["input"], references={reference: parts}))
+                rows.append({"id": key, "group": key, "source": source, "split": "dev",
+                                 "input": r["input"], "references": {reference: parts}})
     if policy is not None:
         raise ValueError("a publisher checkout already defines the reference; omit --policy")
     return validate_records(rows, split, reference, [reference]), hashes, reference
 
 
 def external_batch(segment, docs):
-    results = []
+    results: list[tuple[int, list[tuple[int, int]], str | None]] = []
     for row in docs:
         start = time.perf_counter_ns()
         try:
             spans = list(segment(row["input"]))
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 -- record adapter failures per document
             results.append((time.perf_counter_ns() - start, [], f"{type(exc).__name__}: {exc}"))
         else:
             results.append((time.perf_counter_ns() - start, spans, None))
@@ -201,7 +214,7 @@ def external_batch(segment, docs):
 
 def score(row, policy, spans, error):
     gold = boundaries(row["references"][policy])[1]
-    result = dict(id=row["id"], group=row["group"], source=row["source"], gold_cuts=len(gold))
+    result = {"id": row["id"], "group": row["group"], "source": row["source"], "gold_cuts": len(gold)}
     if error is None:
         try:
             raw, predicted = project(row["input"], spans)
@@ -220,11 +233,27 @@ def ratio(a, b):
 def summarize(rows):
     valid = [r for r in rows if "error" not in r]
     tp, fp, fn = (sum(r[k] for r in valid) for k in ("tp", "fp", "fn"))
-    return dict(documents=len(rows), valid=len(valid), failed=len(rows)-len(valid),
-                gold_cuts=sum(r["gold_cuts"] for r in rows), tp=tp, fp=fp, fn=fn,
-                precision_valid=ratio(tp, tp+fp), recall_valid=ratio(tp, tp+fn),
-                f1_valid=ratio(2*tp, 2*tp+fp+fn),
-                exact_all=sum(r["exact"] for r in valid)/len(rows))
+    return {"documents": len(rows), "valid": len(valid), "failed": len(rows)-len(valid),
+                "gold_cuts": sum(r["gold_cuts"] for r in rows), "tp": tp, "fp": fp, "fn": fn,
+                "precision_valid": ratio(tp, tp+fp), "recall_valid": ratio(tp, tp+fn),
+                "f1_valid": ratio(2*tp, 2*tp+fp+fn),
+                "exact_all": sum(r["exact"] for r in valid)/len(rows)}
+
+
+def worker_memory(args, name, docs):
+    if name in RUST:
+        command = [args.rust_worker, name.removeprefix("rust-")]
+        data = native_frame(docs + docs)
+    else:
+        data = json.dumps([r["input"] for r in docs], ensure_ascii=False).encode()
+        if name in NODE:
+            command = ["node", Path(__file__).with_name("benchmark_node.cjs"), name]
+        else:
+            python = args.kuzukiri_python if name == "kuzukiri" else sys.executable
+            command = [python, Path(__file__).with_name("benchmark_python_worker.py"), name]
+            if name == "sat-3l-sm":
+                command.append(args.sat_dir)
+    return measure_memory(command, input=data)
 
 
 def benchmark(args):
@@ -232,16 +261,17 @@ def benchmark(args):
     docs = [r for r in records if reference in r["references"]]
     byte_count = sum(len(r["input"].encode()) for r in docs)
     systems = args.systems
+    memory = {name: worker_memory(args, name, docs) for name in systems} if args.memory else {}
     models, metadata = {}, {}
     for name in systems:
         if name in RUST:
-            metadata[name] = dict(worker_sha256=digest(args.rust_worker))
+            metadata[name] = {"worker_sha256": digest(args.rust_worker)}
         elif name in NODE or name == "kuzukiri":
             metadata[name] = {}
         else:
             model, packages = load_external(name, args.sat_dir)
             models[name] = model
-            metadata[name] = dict(packages={p: version(p) for p in packages})
+            metadata[name] = {"packages": {p: version(p) for p in packages}}
 
     if "sat-3l-sm" in systems:
         artifact_hashes = {}
@@ -286,28 +316,29 @@ def benchmark(args):
             by_source[row["source"]].append(row)
         summary = summarize(rows)
         ns = median(timings[name])
-        reports[name] = dict(**metadata[name], **summary, measured_ns=timings[name],
+        reports[name] = dict(**metadata[name], **memory.get(name, {}), **summary, measured_ns=timings[name],
                              mb_per_s=byte_count*1000/ns if not summary["failed"] else None,
                              docs_per_s=len(rows)*1e9/ns if not summary["failed"] else None,
                              by_source={s: summarize(rs) for s, rs in by_source.items()}, rows=rows)
-    return dict(input_files_sha256=hashes, split=args.split, reference=reference,
-                documents_in_split=len(records), labeled_documents=len(docs), input_utf8_bytes=byte_count,
-                seed=args.seed, rounds=args.rounds, platform=platform.platform(),
-                machine=platform.machine(), python=platform.python_version(),
-                affinity=sorted(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else None,
-                thread_env={v: os.environ.get(v) for v in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS")},
-                systems=reports)
+    return {"input_files_sha256": hashes, "split": args.split, "reference": reference,
+                "documents_in_split": len(records), "labeled_documents": len(docs), "input_utf8_bytes": byte_count,
+                "seed": args.seed, "rounds": args.rounds, "platform": platform.platform(),
+                "machine": platform.machine(), "python": platform.python_version(),
+                "affinity": sorted(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else None,
+                "thread_env": {v: os.environ.get(v) for v in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS")},
+                "systems": reports}
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("manifest", type=Path)
     parser.add_argument("--rust-worker", type=Path, default=Path("target/release/examples/benchmark_spans"))
-    parser.add_argument("--policy", choices=("simple", "keep", "split", "attribution"), help="reference key for a custom JSONL manifest")
+    parser.add_argument("--policy", help="reference key for a custom JSONL manifest")
     parser.add_argument("--split", choices=("train", "dev", "test"), default="dev")
     parser.add_argument("--systems", nargs="+", choices=RUST+NODE+EXTERNAL+("sat-3l-sm", "kuzukiri"))
     parser.add_argument("--kuzukiri-python", type=Path, help="Python 3.11 with kuzukiri installed")
     parser.add_argument("--sat-dir", type=Path, help="local root containing sat-3l-sm and xlm-roberta-base")
+    parser.add_argument("--memory", action="store_true", help="measure isolated worker peak RSS (Linux, GNU time)")
     parser.add_argument("--rounds", type=int, default=5)
     parser.add_argument("--seed", type=int, default=42)
     args = parser.parse_args()
@@ -322,12 +353,14 @@ def main():
     if args.rounds < 1 or len(set(args.systems)) != len(args.systems):
         parser.error("choose distinct systems and at least one measured round")
     report = benchmark(args)
-    print(f"{'System':22} {'valid/docs':>10} {'F1(valid)':>10} {'exact/all':>10} {'MB/s':>10}", file=sys.stderr)
+    memory_header = "  RSS MiB" if args.memory else ""
+    print(f"{'System':22} {'valid/docs':>10} {'F1(valid)':>10} {'exact/all':>10} {'MB/s':>10}{memory_header}", file=sys.stderr)
     for name, row in report["systems"].items():
         coverage = f"{row['valid']}/{row['documents']}"
         f1 = "-" if row["f1_valid"] is None else f"{row['f1_valid']:.4f}"
         speed = "-" if row["mb_per_s"] is None else f"{row['mb_per_s']:.3f}"
-        print(f"{name:22} {coverage:>10} {f1:>10} {row['exact_all']:10.4f} {speed:>10}", file=sys.stderr)
+        rss = f" {row['peak_rss_kib']/1024:8.1f}" if args.memory else ""
+        print(f"{name:22} {coverage:>10} {f1:>10} {row['exact_all']:10.4f} {speed:>10}{rss}", file=sys.stderr)
     print(json.dumps(report, ensure_ascii=False, allow_nan=False))
 
 
