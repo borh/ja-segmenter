@@ -51,7 +51,7 @@ assert_eq!(parts, ["「待て！戻れ」と言う。", "次へ。"]);
 | [Quasi Japanese Reviews](https://github.com/megagonlabs/quasi_japanese_reviews/tree/2a69131592b85d30b33ebb99860b101e9f3c8d27) | Benchmark reviews and separate training data. Each review preserves the author's utterance order. Yuta Hayashibe, CC BY 4.0. |
 | [ja-senter-benchmark](https://github.com/hkiyomaru/ja-senter-benchmark/tree/f4cb5a54f7427c765fa156291eec36e3bdbcd017) | The six diagnostic sets in the benchmark below. The repository uses the MIT license. The Wikipedia and CC-100 passages also have upstream provenance. |
 | [Kyoto University Wikipedia Annotated Corpus](https://github.com/ku-nlp/WikipediaAnnotatedCorpus/tree/3e1d28b2120fed7e8f6c30b9ad6e18906fc3a1e7) | External training references from consecutive intact sentence records, grouped by article. Kyoto University Language Media Processing Lab, CC BY-SA 4.0. |
-| [Soranoha](https://soranoha.org/) | Public Aozora Bunko source texts for our **private segmentation dataset**. Our annotations distinguish decisions such as an outer sentence boundary and a boundary inside quoted speech. |
+| [Soranoha](https://soranoha.org/) | We use a Soranoha-based dataset to study sentence boundaries in Japanese literature. |
 | [Balanced Corpus of Contemporary Written Japanese](https://clrd.ninjal.ac.jp/bccwj/en/c-xml.html) | Licensed local training and development input. The outer-sentence task uses BCCWJ C-XML sentence elements. |
 | [Mainichi 1995 / Kyoto University Text Corpus](https://github.com/ku-nlp/KyotoCorpus) | Licensed local training and development input. Kyoto distributes annotations and instructions for restoring the text from the newspaper edition. |
 
