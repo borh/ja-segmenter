@@ -91,7 +91,7 @@ F1 measures agreement on internal sentence boundaries, pooled across documents a
 | `sat-3l-sm` | wtpsplit-lite [0.2.0](https://pypi.org/project/wtpsplit-lite/0.2.0/) | 0.9978 | 77/77 | 0.015 | 0.9249 | 66/66 | 0.012 |
 | `kuzukiri` | [0.1.3](https://pypi.org/project/kuzukiri/0.1.3/) | 0.9926 | 77/77 | 97.775 | 0.8618 | 66/66 | 73.351 |
 
-Throughput is measured in millions of input UTF-8 bytes per second on a Ryzen 9 7950X3D. Linux CPU affinity restricted each run to one hardware thread (CPU 3 for Reviews, CPU 7 for Diagnostics). Both map to the chiplet (CCD) with 3D V-Cache and 96 MiB of shared L3 cache. Each system processed one document at a time. The denominator is the median total processing time across five passes after warm-up. Timing includes the adapter work to produce spans and excludes model loading, CLI I/O, interprocess transfer and scoring. The Rust rows measure direct library calls.
+Each run used one hardware thread on the Ryzen 9 7950X3D’s 3D V-Cache chiplet. Throughput is measured in millions of input UTF-8 bytes per second. Each system processed one document at a time. The denominator is the median total processing time across five passes after warm-up. Timing includes the adapter work to produce spans and excludes model loading, CLI I/O, interprocess transfer and scoring. The Rust rows measure direct library calls.
 
 Both Node configurations used Node 24.22.2 with ICU 78.3. Bunkai ran its rules-only configuration with Janome 0.5.2. GiNZA ran its full pipeline. Both spaCy configurations used spaCy 3.8.18, SudachiPy 0.6.11 and SudachiDict-core 20260723. SentSplit used python-crfsuite 0.9.12. Sengiri used mecab-python3 1.0.12, IPADIC 1.0.0 and emoji 2.16.0. The rhoknp row uses its RegexSenter.
 
