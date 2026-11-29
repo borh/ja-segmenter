@@ -58,8 +58,6 @@ assert_eq!(parts, ["「待て！戻れ」と言う。", "次へ。"]);
 | [ja-senter-benchmark](https://github.com/hkiyomaru/ja-senter-benchmark/tree/f4cb5a54f7427c765fa156291eec36e3bdbcd017) | The six diagnostic sets in the benchmark below. The repository is MIT-licensed. The Wikipedia and CC-100 passages also have upstream provenance. |
 | [Kyoto University Wikipedia Annotated Corpus](https://github.com/ku-nlp/WikipediaAnnotatedCorpus/tree/3e1d28b2120fed7e8f6c30b9ad6e18906fc3a1e7) | External training references from consecutive intact sentence records, grouped by article. Kyoto University Language Media Processing Lab, CC BY-SA 4.0. |
 | [Soranoha](https://soranoha.org/) | We use a Soranoha-based dataset to study sentence boundaries in Japanese literature. |
-| [Balanced Corpus of Contemporary Written Japanese](https://clrd.ninjal.ac.jp/bccwj/en/c-xml.html) | Licensed local training and development input. We take outer sentence boundaries from BCCWJ C-XML sentence elements. |
-| [Mainichi 1995 / Kyoto University Text Corpus](https://github.com/ku-nlp/KyotoCorpus) | Licensed local training and development input. Kyoto distributes annotations and instructions for restoring the text from the newspaper edition. |
 
 ## Japanese sentence segmentation benchmark
 
