@@ -1,4 +1,11 @@
 /target/
 /research/
-/scripts/
-/examples/
+/scripts/*
+!/scripts/benchmark_segmenters.py
+!/scripts/benchmark_support.py
+!/scripts/benchmark_python_worker.py
+!/scripts/benchmark_cli.py
+!/scripts/benchmark_node.cjs
+!/scripts/segmenter-benchmark-requirements.txt
+/examples/*
+!/examples/benchmark_spans.rs
