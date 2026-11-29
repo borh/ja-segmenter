@@ -8,7 +8,7 @@ From a checkout, run the CLI with Nix or build it with Cargo.
 
 ```sh
 nix run . -- --help
-printf '彼は「待て！戻れ」と言う。次へ。' | nix run . -- sentences keep
+echo '彼は「待て！戻れ」と言う。次へ。' | nix run . -- sentences keep
 cargo build --release --locked
 ```
 
@@ -31,6 +31,17 @@ SentenceRules::default().split_with_quotes("「待て！戻れ」と言う。次
 assert_eq!(parts, ["「待て！戻れ」と言う。", "次へ。"]);
 ```
 
+## Datasets
+
+| Dataset | Use in this project |
+|---|---|
+| [Quasi Japanese Reviews](https://github.com/megagonlabs/quasi_japanese_reviews/tree/2a69131592b85d30b33ebb99860b101e9f3c8d27) | Benchmark reviews and separate training data. Each review preserves the author's utterance order. Yuta Hayashibe, CC BY 4.0. |
+| [ja-senter-benchmark](https://github.com/hkiyomaru/ja-senter-benchmark/tree/f4cb5a54f7427c765fa156291eec36e3bdbcd017) | The six diagnostic sets in the benchmark below. The repository uses the MIT license. The Wikipedia and CC-100 passages also have upstream provenance. |
+| [Kyoto University Wikipedia Annotated Corpus](https://github.com/ku-nlp/WikipediaAnnotatedCorpus/tree/3e1d28b2120fed7e8f6c30b9ad6e18906fc3a1e7) | External training references from consecutive intact sentence records, grouped by article. Kyoto University Language Media Processing Lab, CC BY-SA 4.0. |
+| [Soranoha](https://soranoha.org/) | Public Aozora Bunko source texts for our **private segmentation dataset**. Our annotations distinguish decisions such as an outer sentence boundary and a boundary inside quoted speech. |
+| [Balanced Corpus of Contemporary Written Japanese](https://clrd.ninjal.ac.jp/bccwj/en/c-xml.html) | Licensed local training and development input. The outer-sentence task uses BCCWJ C-XML sentence elements. |
+| [Mainichi 1995 / Kyoto University Text Corpus](https://github.com/ku-nlp/KyotoCorpus) | Licensed local training and development input. Kyoto distributes annotations and instructions for restoring the text from the newspaper edition. |
+
 ## Japanese sentence segmentation benchmark
 
 The table compares four configurations of this library (`rust-*`) and 14 external configurations on two development sets. On these inputs, `rust-simple` had the highest measured throughput and `sat-3l-sm` had the highest boundary F1 among systems that aligned every document.
@@ -40,27 +51,29 @@ The table compares four configurations of this library (`rust-*`) and 14 externa
 
 F1 measures agreement on internal sentence boundaries, pooled across documents after ignoring whitespace. **Aligned** counts documents whose predicted spans preserve the source text in order. F1 uses only aligned documents. For systems with different coverage, compare F1 on their shared document IDs. A dash indicates that incomplete coverage precluded a whole-corpus throughput measurement.
 
-| Configuration | Reviews F1 | Reviews aligned | Reviews MB/s | Diagnostics F1 | Diagnostics aligned | Diagnostics MB/s |
-|---|---:|---:|---:|---:|---:|---:|
-| `rust-simple` | 0.9949 | 77/77 | 1,957.411 | 0.8618 | 66/66 | 1,120.520 |
-| `rust-keep` | 0.9949 | 77/77 | 1,258.541 | 0.8653 | 66/66 | 735.341 |
-| `rust-split` | 0.9949 | 77/77 | 1,882.932 | 0.8618 | 66/66 | 1,104.792 |
-| `rust-attribution` | 0.9949 | 77/77 | 1,124.620 | 0.8653 | 66/66 | 691.876 |
-| `intl-ja` | 0.9934 | 77/77 | 160.622 | 0.8046 | 66/66 | 132.883 |
-| `sentence-splitter` | 0.9956 | 77/77 | 23.551 | 0.8571 | 66/66 | 12.818 |
-| `bunkai` | 0.9963 | 77/77 | 0.140 | 0.8669 | 66/66 | 0.144 |
-| `ginza` | 0.9876 | 77/77 | 0.014 | 0.8603 | 66/66 | 0.011 |
-| `spacy-sentencizer` | 0.9802 | 77/77 | 0.737 | 0.7984 | 66/66 | 0.636 |
-| `pysbd` | 0.9956 | 77/77 | 1.554 | 0.8327 | 66/66 | 1.763 |
-| `ja-sentence-segmenter` | 0.9956 | 77/77 | 56.301 | 0.8168 | 66/66 | 40.906 |
-| `sentencex` | 0.9875 | 77/77 | 78.539 | 0.8050 | 66/66 | 59.317 |
-| `sentsplit` | 0.9654 | 77/77 | 0.742 | 0.8067 | 66/66 | 0.635 |
-| `rhoknp` | 0.9956 | 77/77 | 8.712 | 0.8699 | 66/66 | 4.522 |
-| `hasami` | 0.9956 | 77/77 | 84.290 | 0.8608 | 65/66 | — |
-| `sengiri` | 0.9484 | 76/77 | — | 0.7200 | 53/66 | — |
-| `sat-3l-sm` | 0.9978 | 77/77 | 0.015 | 0.9249 | 66/66 | 0.012 |
-| `kuzukiri` | 0.9926 | 77/77 | 97.775 | 0.8618 | 66/66 | 73.351 |
+| Configuration | Version measured | Reviews F1 | Reviews aligned | Reviews MB/s | Diagnostics F1 | Diagnostics aligned | Diagnostics MB/s |
+|---|---|---:|---:|---:|---:|---:|
+| `rust-simple` | 0.1.0 | 0.9949 | 77/77 | 1,957.411 | 0.8618 | 66/66 | 1,120.520 |
+| `rust-keep` | 0.1.0 | 0.9949 | 77/77 | 1,258.541 | 0.8653 | 66/66 | 735.341 |
+| `rust-split` | 0.1.0 | 0.9949 | 77/77 | 1,882.932 | 0.8618 | 66/66 | 1,104.792 |
+| `rust-attribution` | 0.1.0 | 0.9949 | 77/77 | 1,124.620 | 0.8653 | 66/66 | 691.876 |
+| `intl-ja` | [Node 24.22.2](https://nodejs.org/api/intl.html), ICU 78.3 | 0.9934 | 77/77 | 160.622 | 0.8046 | 66/66 | 132.883 |
+| `sentence-splitter` | [5.1.0](https://www.npmjs.com/package/sentence-splitter/v/5.1.0) | 0.9956 | 77/77 | 23.551 | 0.8571 | 66/66 | 12.818 |
+| `bunkai` | [1.5.7](https://pypi.org/project/bunkai/1.5.7/) | 0.9963 | 77/77 | 0.140 | 0.8669 | 66/66 | 0.144 |
+| `ginza` | [5.3.1](https://pypi.org/project/ginza/5.3.1/) (ja_ginza 5.3.0) | 0.9876 | 77/77 | 0.014 | 0.8603 | 66/66 | 0.011 |
+| `spacy-sentencizer` | [3.8.18](https://pypi.org/project/spacy/3.8.18/) | 0.9802 | 77/77 | 0.737 | 0.7984 | 66/66 | 0.636 |
+| `pysbd` | [0.3.4](https://pypi.org/project/pysbd/0.3.4/) | 0.9956 | 77/77 | 1.554 | 0.8327 | 66/66 | 1.763 |
+| `ja-sentence-segmenter` | [0.0.2](https://pypi.org/project/ja-sentence-segmenter/0.0.2/) | 0.9956 | 77/77 | 56.301 | 0.8168 | 66/66 | 40.906 |
+| `sentencex` | [1.0.35](https://pypi.org/project/sentencex/1.0.35/) | 0.9875 | 77/77 | 78.539 | 0.8050 | 66/66 | 59.317 |
+| `sentsplit` | [1.0.8](https://pypi.org/project/sentsplit/1.0.8/) | 0.9654 | 77/77 | 0.742 | 0.8067 | 66/66 | 0.635 |
+| `rhoknp` | [1.8.2](https://pypi.org/project/rhoknp/1.8.2/) | 0.9956 | 77/77 | 8.712 | 0.8699 | 66/66 | 4.522 |
+| `hasami` | [0.0.1](https://pypi.org/project/hasami/0.0.1/) | 0.9956 | 77/77 | 84.290 | 0.8608 | 65/66 | — |
+| `sengiri` | [0.2.3](https://pypi.org/project/sengiri/0.2.3/) | 0.9484 | 76/77 | — | 0.7200 | 53/66 | — |
+| `sat-3l-sm` | wtpsplit-lite [0.2.0](https://pypi.org/project/wtpsplit-lite/0.2.0/) | 0.9978 | 77/77 | 0.015 | 0.9249 | 66/66 | 0.012 |
+| `kuzukiri` | [0.1.3](https://pypi.org/project/kuzukiri/0.1.3/) | 0.9926 | 77/77 | 97.775 | 0.8618 | 66/66 | 73.351 |
 
 Throughput is measured in millions of input UTF-8 bytes per second on a Ryzen 9 7950X3D pinned to one logical CPU. Each system processed one document at a time. The denominator is the median total processing time across five passes after warm-up. Timing includes the adapter work to produce spans and excludes model loading, CLI I/O, interprocess transfer and scoring. The Rust rows measure direct library calls.
 
-Development inputs come from [Quasi Japanese Reviews](https://github.com/megagonlabs/quasi_japanese_reviews/tree/2a69131592b85d30b33ebb99860b101e9f3c8d27) and [ja-senter-benchmark](https://github.com/hkiyomaru/ja-senter-benchmark/tree/f4cb5a54f7427c765fa156291eec36e3bdbcd017).
+Both Node configurations used Node 24.22.2 with ICU 78.3. Bunkai ran its rules-only configuration with Janome 0.5.2. GiNZA ran its full pipeline. Both spaCy configurations used spaCy 3.8.18, SudachiPy 0.6.11 and SudachiDict-core 20260723. SentSplit used python-crfsuite 0.9.12. Sengiri used mecab-python3 1.0.12, IPADIC 1.0.0 and emoji 2.16.0. The rhoknp row uses its RegexSenter.
+
+SaT ran on CPU with ONNX Runtime 1.32.0, tokenizers 0.23.3 and a split threshold of 0.25. [Model revision](https://huggingface.co/segment-any-text/sat-3l-sm/tree/137da054051ad9f1eac42025f758db4ac9f22535) · [Tokenizer revision](https://huggingface.co/FacebookAI/xlm-roberta-base/tree/e73636d4f797dec63c3081bb6ed5c7b0bb3f2089)
