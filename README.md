@@ -4,15 +4,21 @@ A Rust library and CLI for Japanese text segmentation, with configurable sentenc
 
 ## Usage
 
-From a checkout, run the CLI with Nix or build it with Cargo.
+**Run with Nix** from the repository root.
 
 ```sh
 nix run . -- --help
 echo '彼は「待て！戻れ」と言う。次へ。' | nix run . -- sentences keep
-cargo build --release --locked
 ```
 
-The example prints two sentences. The `keep` mode preserves the quotation inside the first sentence.
+**Build and run with Cargo** from the repository root.
+
+```sh
+cargo build --release --locked
+echo '彼は「待て！戻れ」と言う。次へ。' | ./target/release/ja-segmenter sentences keep
+```
+
+Both examples print two sentences. The `keep` mode preserves the quotation inside the first sentence.
 
 ```text
 彼は「待て！戻れ」と言う。
