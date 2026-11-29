@@ -98,3 +98,19 @@ Elapsed time includes process startup, segmentation and text output, with memory
 | `attribution` | 0.59 | 0.55 | 1,034 | 969 |
 
 On a synthetic long-line input ending each line with 32 exclamation marks, the AVX2 change after `f016882` improved median throughput 3.12× for the library and 1.81× for the CLI in `simple` mode (21 paired runs).
+
+## Peak memory
+
+Median peak resident memory for the release CLI in `keep` mode, across 11 paired Linux runs with file input and stdout redirected to `/dev/null`. The CLI holds the input in memory to validate UTF-8 before writing output.
+
+| Input | Size (MiB) | Peak RSS before (`aeaf4e7`, MiB) | Peak RSS with compact boundaries (MiB) |
+|---|---:|---:|---:|
+| Repeated review documents | 61.1 | 63.4 | 63.5 |
+| One line of repeated `甲。` | 64.0 | 152.4 | 78.0 |
+| One line of repeated `「甲」。` | 64.0 | 194.5 | 157.0 |
+
+To measure your own input with GNU time:
+
+```sh
+env time -f 'peak RSS: %M KiB' target/release/ja-segmenter sentences keep < input.txt > /dev/null
+```

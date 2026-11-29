@@ -161,6 +161,16 @@ fn built_in_scan_matches_custom_rule_scan_across_byte_alignments() {
 }
 
 #[test]
+fn mixed_sentence_lengths_preserve_source_slices() {
+    let parts = [6, 127, 128, 129, 16383, 16384, 16385, 7]
+        .map(|len| format!("{}。", "x".repeat(len - "。".len())));
+    let text = parts.concat();
+    let mut actual = Vec::new();
+    sentences(&text, |s| actual.push(s));
+    assert_eq!(actual, parts);
+}
+
+#[test]
 fn independent_sentence_chunks_preserve_source_spans_and_attribution() {
     use ja_segmenter::{QuotePolicy, SentenceRules, sentence_chunks};
     use std::num::NonZeroUsize;

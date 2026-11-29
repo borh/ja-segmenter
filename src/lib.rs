@@ -120,12 +120,13 @@ impl SentenceRules<'_> {
         let mut spans = Vec::new();
         let mut stack = Vec::new();
         let mut base = 0;
-        let mut cuts = Vec::new();
+        let mut distances = Vec::new();
         #[cfg(target_arch = "x86_64")]
         let vector_scan = self.additional_endings.is_empty() && is_x86_feature_detected!("avx2");
         for end in memchr_iter(b'\n', text.as_bytes()).chain([text.len()]) {
             let line = &text[base..end];
             let mut need_quote_pairs = policy == QuotePolicy::Keep;
+            let mut right = line.len();
             let mut depth = 0usize;
             // A closer to the right can suppress a cut even when its opener is missing.
             let visit = |i: usize, c: char, next: char| {
@@ -192,7 +193,9 @@ impl SentenceRules<'_> {
                         if (at == 0 || !suppressed)
                             && !spans.last().is_some_and(|&(_, end)| i < end)
                         {
-                            cuts.push(i + c.len_utf8());
+                            let cut = i + c.len_utf8();
+                            push_distance(&mut distances, right - cut);
+                            right = cut;
                         }
                     }
                     _ => {}
@@ -211,14 +214,30 @@ impl SentenceRules<'_> {
             } else {
                 reverse_chars(line, '\n', visit);
             }
-            let mut start = 0;
-            for cut in cuts.drain(..).rev() {
-                emit_trimmed(&line[start..cut], &mut emit);
-                start = cut;
+            emit_trimmed(&line[..right], &mut emit);
+            let mut distance = 0;
+            for byte in distances.drain(..).rev() {
+                distance = (distance << 7) | usize::from(byte & 0x7f);
+                if byte < 0x80 {
+                    let end = right + distance;
+                    emit_trimmed(&line[right..end], &mut emit);
+                    right = end;
+                    distance = 0;
+                }
             }
-            emit_trimmed(&line[start..], &mut emit);
             base = end + 1;
         }
+    }
+}
+
+// Reverse iteration reads the most significant group first and ends at the unmarked byte.
+#[inline]
+fn push_distance(bytes: &mut Vec<u8>, mut distance: usize) {
+    bytes.push((distance & 0x7f) as u8);
+    distance >>= 7;
+    while distance != 0 {
+        bytes.push(distance as u8 | 0x80);
+        distance >>= 7;
     }
 }
 
