@@ -67,10 +67,10 @@ Throughput measures warm, single-document segmentation on one hardware thread on
 
 | Configuration | Version measured | Reviews F1 | Reviews aligned | Reviews MB/s | Diagnostics F1 | Diagnostics aligned | Diagnostics MB/s |
 |---|---|---:|---:|---:|---:|---:|
-| `rust-simple` | 0.1.0 | 0.9949 | 77/77 | 1,957.411 | 0.8618 | 66/66 | 1,120.520 |
-| `rust-keep` | 0.1.0 | 0.9949 | 77/77 | 1,258.541 | 0.8653 | 66/66 | 735.341 |
-| `rust-split` | 0.1.0 | 0.9949 | 77/77 | 1,882.932 | 0.8618 | 66/66 | 1,104.792 |
-| `rust-attribution` | 0.1.0 | 0.9949 | 77/77 | 1,124.620 | 0.8653 | 66/66 | 691.876 |
+| `rust-simple` | 0.1.0 | 0.9949 | 77/77 | 2,033.193 | 0.8618 | 66/66 | 1,216.036 |
+| `rust-keep` | 0.1.0 | 0.9949 | 77/77 | 2,091.636 | 0.8653 | 66/66 | 957.023 |
+| `rust-split` | 0.1.0 | 0.9949 | 77/77 | 1,919.205 | 0.8618 | 66/66 | 1,214.742 |
+| `rust-attribution` | 0.1.0 | 0.9949 | 77/77 | 1,854.581 | 0.8653 | 66/66 | 890.558 |
 | `intl-ja` | [Node 24.22.2](https://nodejs.org/api/intl.html), ICU 78.3 | 0.9934 | 77/77 | 160.622 | 0.8046 | 66/66 | 132.883 |
 | `sentence-splitter` | [5.1.0](https://www.npmjs.com/package/sentence-splitter/v/5.1.0) | 0.9956 | 77/77 | 23.551 | 0.8571 | 66/66 | 12.818 |
 | `bunkai` (rules only) | [1.5.7](https://pypi.org/project/bunkai/1.5.7/) | 0.9963 | 77/77 | 0.140 | 0.8669 | 66/66 | 0.144 |
@@ -92,7 +92,7 @@ Elapsed time includes process startup, segmentation and text output, with memory
 
 | Sentence mode | Reviews, one copy (ms) | Diagnostics, one copy (ms) | Reviews, 256 copies (MB/s) | Diagnostics, 256 copies (MB/s) |
 |---|---:|---:|---:|---:|
-| `simple` | 0.58 | 0.54 | 1,552 | 1,095 |
-| `keep` | 0.61 | 0.56 | 1,286 | 922 |
-| `split` | 0.58 | 0.54 | 1,562 | 1,105 |
-| `attribution` | 0.61 | 0.56 | 1,219 | 880 |
+| `simple` | 0.59 | 0.55 | 1,099 | 1,089 |
+| `keep` | 0.59 | 0.55 | 1,089 | 1,009 |
+| `split` | 0.59 | 0.55 | 1,088 | 1,088 |
+| `attribution` | 0.59 | 0.55 | 1,034 | 969 |

@@ -125,9 +125,7 @@ impl SentenceRules<'_> {
         let vector_scan = self.additional_endings.is_empty() && is_x86_feature_detected!("avx2");
         for end in memchr_iter(b'\n', text.as_bytes()).chain([text.len()]) {
             let line = &text[base..end];
-            if policy == QuotePolicy::Keep {
-                quoted_spans(line, &mut spans, &mut stack);
-            }
+            let mut need_quote_pairs = policy == QuotePolicy::Keep;
             let mut depth = 0usize;
             // A closer to the right can suppress a cut even when its opener is missing.
             let visit = |i: usize, c: char, next: char| {
@@ -135,6 +133,10 @@ impl SentenceRules<'_> {
                     spans.pop();
                 }
                 match c {
+                    '」' | '』' if need_quote_pairs => {
+                        quoted_spans(line, &mut spans, &mut stack);
+                        need_quote_pairs = false;
+                    }
                     '「' | '『' | '」' | '』' if policy != QuotePolicy::Simple => {}
                     ')' | '）' | '」' | '』' | '】' | '］' | '〕' | '〉' | '》' => {
                         depth += 1
