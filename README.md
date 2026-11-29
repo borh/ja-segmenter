@@ -54,9 +54,9 @@ assert_eq!(parts, ["「待て！戻れ」と言う。", "次へ。"]);
 
 | Dataset | Use in this project |
 |---|---|
-| [Quasi Japanese Reviews](https://github.com/megagonlabs/quasi_japanese_reviews/tree/2a69131592b85d30b33ebb99860b101e9f3c8d27) | Benchmark reviews and separate training data. Utterances appear in the original order. Yuta Hayashibe, CC BY 4.0. |
+| [Quasi Japanese Reviews](https://github.com/megagonlabs/quasi_japanese_reviews/tree/2a69131592b85d30b33ebb99860b101e9f3c8d27) | Development reviews for the benchmark below. A separate training split supplied examples for experimental classifiers. Utterances appear in the original order. Yuta Hayashibe, CC BY 4.0. |
 | [ja-senter-benchmark](https://github.com/hkiyomaru/ja-senter-benchmark/tree/f4cb5a54f7427c765fa156291eec36e3bdbcd017) | The six diagnostic sets in the benchmark below. The repository is MIT-licensed. The Wikipedia and CC-100 passages also have upstream provenance. |
-| [Kyoto University Wikipedia Annotated Corpus](https://github.com/ku-nlp/WikipediaAnnotatedCorpus/tree/3e1d28b2120fed7e8f6c30b9ad6e18906fc3a1e7) | External training references from consecutive intact sentence records, grouped by article. Kyoto University Language Media Processing Lab, CC BY-SA 4.0. |
+| [Kyoto University Wikipedia Annotated Corpus](https://github.com/ku-nlp/WikipediaAnnotatedCorpus/tree/3e1d28b2120fed7e8f6c30b9ad6e18906fc3a1e7) | Training and development data for experimental classifiers. We reconstructed runs of consecutive intact sentences within each article. Kyoto University Language Media Processing Lab, CC BY-SA 4.0. |
 | [Soranoha](https://soranoha.org/) | We use a Soranoha-based dataset to study sentence boundaries in Japanese literature. |
 
 ## Japanese sentence segmentation benchmark
