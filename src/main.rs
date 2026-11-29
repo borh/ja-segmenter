@@ -1,0 +1,225 @@
+use ja_segmenter::{Delimiters, QuotePolicy, SentenceRules, paragraphs, sentence_chunks};
+use std::io::{self, IsTerminal, Read, Write};
+use std::num::NonZeroUsize;
+
+const USAGE: &str = "ja-segmenter [sentences [simple|keep|split|attribution] [--spans] [--threads N] | paragraphs | delimiters STRING...] < input.txt";
+
+const HELP: &str = r#"Split Japanese UTF-8 text from standard input and write the segments to standard output.
+
+Usage
+  ja-segmenter [sentences [MODE] [--spans] [--threads N]] < input.txt
+  ja-segmenter paragraphs < input.txt
+  ja-segmenter delimiters STRING... < input.txt
+
+Sentences (default)
+  simple       Suppress 。 inside corner quotes. Internal ！ and ？ can end a sentence.
+  keep         Keep matched 「…」 and 『…』 intact on the same line.
+  split        Apply sentence punctuation rules inside corner quotes too.
+  attribution  Like keep, but a short quotation can join a reporting clause on the next line.
+
+  --spans      Write start and exclusive end UTF-8 byte offsets, separated by a tab.
+               Use spans when a sentence can contain a newline.
+  --threads N  Use up to N workers on large inputs, preserving order (default 1).
+
+Other commands
+  paragraphs   Split at whitespace-only lines and keep line breaks within a paragraph.
+  delimiters   Split after each literal delimiter, keeping it with the preceding text.
+               When delimiters start at the same position, the longest wins.
+
+Examples
+  ja-segmenter sentences keep < novel.txt
+  ja-segmenter sentences attribution --spans < dialogue.txt
+  ja-segmenter delimiters '。' '！？' < notes.txt"#;
+
+fn write_sentences(
+    text: &str,
+    chunk: &str,
+    quotes: QuotePolicy,
+    attribution: bool,
+    spans: bool,
+    out: &mut impl Write,
+) -> io::Result<()> {
+    let mut result = Ok(());
+    let mut emit = |s: &str| {
+        if result.is_ok() {
+            result = if spans {
+                let start = s.as_ptr() as usize - text.as_ptr() as usize;
+                (|| {
+                    let mut digits = itoa::Buffer::new();
+                    out.write_all(digits.format(start).as_bytes())?;
+                    out.write_all(b"\t")?;
+                    out.write_all(digits.format(start + s.len()).as_bytes())?;
+                    out.write_all(b"\n")
+                })()
+            } else {
+                out.write_all(s.as_bytes())
+                    .and_then(|()| out.write_all(b"\n"))
+            };
+        }
+    };
+    let rules = SentenceRules::default();
+    if attribution {
+        rules.split_with_attribution(chunk, emit);
+    } else {
+        rules.split_with_quotes(chunk, quotes, &mut emit);
+    }
+    result
+}
+
+fn parallel_sentences(
+    text: &str,
+    workers: usize,
+    quotes: QuotePolicy,
+    attribution: bool,
+    spans: bool,
+    out: &mut impl Write,
+) -> io::Result<()> {
+    let chunk_bytes = text
+        .len()
+        .div_ceil(workers)
+        .clamp(256 * 1024, 2 * 1024 * 1024);
+    let mut chunks = sentence_chunks(text, NonZeroUsize::new(chunk_bytes).unwrap()).peekable();
+    loop {
+        let Some(first) = chunks.next() else {
+            return Ok(());
+        };
+        if chunks.peek().is_none() {
+            return write_sentences(text, first, quotes, attribution, spans, out);
+        }
+        std::thread::scope(|scope| -> io::Result<()> {
+            let mut batch = Vec::new();
+            for chunk in std::iter::once(first).chain(chunks.by_ref().take(workers - 1)) {
+                batch.push(std::thread::Builder::new().spawn_scoped(scope, move || {
+                    let mut buffer = Vec::new();
+                    write_sentences(text, chunk, quotes, attribution, spans, &mut buffer)
+                        .expect("writing to a vector cannot fail");
+                    buffer
+                })?);
+            }
+            for worker in batch {
+                out.write_all(&worker.join().unwrap())?;
+            }
+            Ok(())
+        })?;
+    }
+}
+
+fn run() -> Result<(), Box<dyn std::error::Error>> {
+    let mut args = std::env::args().skip(1);
+    let mode = args.next().unwrap_or_else(|| "sentences".into());
+    let mut quotes = QuotePolicy::Simple;
+    let mut attribution = false;
+    let mut spans = false;
+    let mut workers = None;
+    let delimiters = match mode.as_str() {
+        "--help" | "-h" => {
+            println!("{HELP}");
+            return Ok(());
+        }
+        "delimiters" => Some(Delimiters::new(&args.collect::<Vec<_>>())?),
+        "sentences" => {
+            let mut args = args.peekable();
+            if args.peek().is_some_and(|arg| !arg.starts_with("--")) {
+                quotes = match args.next().as_deref() {
+                    Some("simple") => QuotePolicy::Simple,
+                    Some("keep") => QuotePolicy::Keep,
+                    Some("split") => QuotePolicy::Split,
+                    Some("attribution") => {
+                        attribution = true;
+                        QuotePolicy::Keep
+                    }
+                    _ => return Err(USAGE.into()),
+                };
+            }
+            while let Some(arg) = args.next() {
+                match arg.as_str() {
+                    "--spans" if !spans => spans = true,
+                    "--threads" if workers.is_none() => {
+                        workers = Some(
+                            args.next()
+                                .and_then(|n| n.parse::<NonZeroUsize>().ok())
+                                .ok_or(USAGE)?,
+                        );
+                    }
+                    _ => return Err(USAGE.into()),
+                }
+            }
+            None
+        }
+        "paragraphs" if args.next().is_none() => None,
+        _ => return Err(USAGE.into()),
+    };
+    let mut input = Vec::new();
+    #[cfg(unix)]
+    {
+        use std::os::fd::AsFd;
+        // File::read_to_end can reserve the remaining size of redirected files.
+        match io::stdin().as_fd().try_clone_to_owned() {
+            Ok(fd) => std::fs::File::from(fd).read_to_end(&mut input)?,
+            Err(_) => io::stdin().lock().read_to_end(&mut input)?,
+        };
+    }
+    #[cfg(not(unix))]
+    io::stdin().lock().read_to_end(&mut input)?;
+    let text = simdutf8::basic::from_utf8(&input).map_err(|_| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            "stream did not contain valid UTF-8",
+        )
+    })?;
+    let stdout = io::stdout().lock();
+    let mut out = if stdout.is_terminal() {
+        io::BufWriter::new(stdout)
+    } else {
+        io::BufWriter::with_capacity(64 * 1024, stdout)
+    };
+    if mode == "sentences" {
+        let count = match workers {
+            Some(n) if n.get() > 1 && text.len() >= 512 * 1024 => n.get().min(
+                std::thread::available_parallelism()
+                    .unwrap_or(NonZeroUsize::MIN)
+                    .get(),
+            ),
+            _ => 1,
+        };
+        if count == 1 {
+            write_sentences(text, text, quotes, attribution, spans, &mut out)?;
+        } else {
+            parallel_sentences(text, count, quotes, attribution, spans, &mut out)?;
+        }
+    } else {
+        let mut first = true;
+        let mut result = Ok(());
+        let emit = |s: &str| {
+            if result.is_ok() {
+                result = (|| {
+                    if !first && mode == "paragraphs" {
+                        writeln!(out)?;
+                    }
+                    first = false;
+                    writeln!(out, "{s}")
+                })();
+            }
+        };
+        if let Some(d) = delimiters {
+            d.split(text, emit);
+        } else {
+            paragraphs(text, emit);
+        }
+        result?;
+    }
+    out.flush()?;
+    Ok(())
+}
+
+fn main() {
+    if let Err(e) = run() {
+        if e.downcast_ref::<io::Error>()
+            .is_some_and(|e| e.kind() == io::ErrorKind::BrokenPipe)
+        {
+            return;
+        }
+        eprintln!("{e}");
+        std::process::exit(1);
+    }
+}

@@ -1,0 +1,13 @@
+[package]
+name = "ja-segmenter"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Japanese sentence and paragraph segmentation with configurable quotation handling"
+include = ["src/**", "tests/**", "Cargo.toml", "Cargo.lock", "README.md", "LICENSE"]
+
+[dependencies]
+aho-corasick = "1"
+itoa = "1"
+memchr = "2"
+simdutf8 = "0.1.5"
