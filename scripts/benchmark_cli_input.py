@@ -69,7 +69,8 @@ def benchmark(binary, directory):
             stream.write(b"\xff")
         for kind in ("file", "pipe"):
             with open_input(path, kind) as source:
-                result = subprocess.run(command, stdin=source, capture_output=True, check=False)
+                result = subprocess.run([*command, "--validate-first"], stdin=source,
+                                        capture_output=True, check=False)
             if result.returncode == 0 or result.stdout:
                 raise RuntimeError(f"invalid UTF-8 accepted or partial output written for {kind}")
     return {"binary_sha256": digest(binary), "affinity": sorted(os.sched_getaffinity(0)), "raw": rows}

@@ -228,24 +228,49 @@ fn independent_sentence_chunks_preserve_source_spans_and_attribution() {
 }
 
 #[test]
-fn cli_rejects_invalid_utf8_before_emitting_any_segments() {
+fn streaming_stops_on_callback_error() {
+    use std::{io, num::NonZeroUsize};
+    let mut calls = 0;
+    let error = ja_segmenter::read_sentence_chunks(
+        &b"first\nsecond\n"[..],
+        NonZeroUsize::new(4).unwrap(),
+        false,
+        |_| {
+            calls += 1;
+            Err(io::ErrorKind::BrokenPipe.into())
+        },
+    )
+    .unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::BrokenPipe);
+    assert_eq!(calls, 1);
+}
+
+#[test]
+fn late_utf8_errors_preserve_only_previously_streamed_output() {
     use std::io::Write;
     use std::process::{Command, Stdio};
 
-    let mut input = "甲。乙。\n".repeat(40000).into_bytes();
-    input.push(0xff);
-    let mut child = Command::new(env!("CARGO_BIN_EXE_ja-segmenter"))
-        .args(["sentences", "split-quotes", "--threads", "4"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    child.stdin.take().unwrap().write_all(&input).unwrap();
-    let result = child.wait_with_output().unwrap();
-    assert!(!result.status.success());
-    assert!(result.stdout.is_empty());
-    assert!(String::from_utf8_lossy(&result.stderr).contains("valid UTF-8"));
+    let mut input = vec![b'x'; 512 * 1024];
+    input.extend_from_slice(b"\n\xff");
+    for validate_first in [false, true] {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_ja-segmenter"));
+        command.args(["sentences", "--spans"]);
+        if validate_first {
+            command.arg("--validate-first");
+        }
+        let mut child = command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(&input).unwrap();
+        let result = child.wait_with_output().unwrap();
+        assert!(!result.status.success());
+        assert!(String::from_utf8_lossy(&result.stderr).contains("valid UTF-8"));
+        let expected = if validate_first { "" } else { "0\t524288\n" };
+        assert_eq!(result.stdout, expected.as_bytes());
+    }
 }
 
 #[test]
@@ -271,7 +296,7 @@ fn threaded_cli_preserves_attribution_text_and_global_offsets() {
 
     let quote = "「行く」";
     let report = "\r\n　と答えた。";
-    let half = 300 * 1024;
+    let half = 1024 * 1024;
     let mut text = "a".repeat(half - quote.len() - 1);
     text.push('\n');
     text.push_str(quote);
@@ -280,9 +305,12 @@ fn threaded_cli_preserves_attribution_text_and_global_offsets() {
     text.push('\n');
     text.push_str(&"b".repeat(half - report.len() - 1));
 
-    let output = |threads, spans| {
+    let output = |threads, spans, validate_first| {
         let mut command = Command::new(env!("CARGO_BIN_EXE_ja-segmenter"));
         command.args(["sentences", "--join-attribution", "--threads", threads]);
+        if validate_first {
+            command.arg("--validate-first");
+        }
         if spans {
             command.arg("--spans");
         }
@@ -291,20 +319,20 @@ fn threaded_cli_preserves_attribution_text_and_global_offsets() {
             .stdout(Stdio::piped())
             .spawn()
             .unwrap();
-        child
-            .stdin
-            .take()
-            .unwrap()
-            .write_all(text.as_bytes())
-            .unwrap();
-        let result = child.wait_with_output().unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        let text = &text;
+        let result = std::thread::scope(|scope| {
+            scope.spawn(move || stdin.write_all(text.as_bytes()).unwrap());
+            child.wait_with_output().unwrap()
+        });
         assert!(result.status.success());
         result.stdout
     };
     for spans in [false, true] {
-        let serial = output("1", spans);
+        let serial = output("1", spans, false);
         assert!(!serial.is_empty());
-        assert_eq!(serial, output("2", spans));
+        assert_eq!(serial, output("2", spans, false));
+        assert_eq!(serial, output("2", spans, true));
     }
 }
 

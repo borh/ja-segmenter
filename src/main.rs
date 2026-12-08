@@ -1,13 +1,15 @@
-use ja_segmenter::{Delimiters, ParagraphMode, QuotePolicy, SentenceRules, sentence_chunks};
+use ja_segmenter::{
+    Delimiters, ParagraphMode, QuotePolicy, SentenceRules, read_sentence_chunks, sentence_chunks,
+};
 use std::io::{self, IsTerminal, Read, Write};
 use std::num::NonZeroUsize;
 
-const USAGE: &str = "ja-segmenter [sentences [split-quotes|keep-quotes] [--join-attribution] [--spans] [--threads N] | paragraphs [blank-line|line|indented] | delimiters STRING...] < input.txt";
+const USAGE: &str = "ja-segmenter [sentences [split-quotes|keep-quotes] [--join-attribution] [--spans] [--threads N] [--validate-first] | paragraphs [blank-line|line|indented] | delimiters STRING...] < input.txt";
 
 const HELP: &str = r#"Split Japanese UTF-8 text from standard input and write the segments to standard output.
 
 Usage
-  ja-segmenter [sentences [MODE] [--join-attribution] [--spans] [--threads N]] < input.txt
+  ja-segmenter [sentences [MODE] [--join-attribution] [--spans] [--threads N] [--validate-first]] < input.txt
   ja-segmenter paragraphs [MODE] < input.txt
   ja-segmenter delimiters STRING... < input.txt
 
@@ -20,6 +22,8 @@ Sentences (default)
   --spans      Write start and exclusive end UTF-8 byte offsets, separated by a tab.
                Use spans when a sentence can contain a newline.
   --threads N  Use up to N workers on large inputs, preserving order (default 1).
+  --validate-first  Check the entire input for valid UTF-8 before writing.
+                    By default, a late input error can leave earlier batches on stdout.
 
 Paragraphs
   blank-line   Separate paragraphs at whitespace-only lines (default).
@@ -37,7 +41,7 @@ Examples
   ja-segmenter delimiters '。' '！？' < notes.txt"#;
 
 fn write_sentences(
-    text: &str,
+    offset: u64,
     chunk: &str,
     quotes: QuotePolicy,
     attribution: bool,
@@ -48,12 +52,12 @@ fn write_sentences(
     let mut emit = |s: &str| {
         if result.is_ok() {
             result = if spans {
-                let start = s.as_ptr() as usize - text.as_ptr() as usize;
+                let start = offset + (s.as_ptr() as usize - chunk.as_ptr() as usize) as u64;
                 (|| {
                     let mut digits = itoa::Buffer::new();
                     out.write_all(digits.format(start).as_bytes())?;
                     out.write_all(b"\t")?;
-                    out.write_all(digits.format(start + s.len()).as_bytes())?;
+                    out.write_all(digits.format(start + s.len() as u64).as_bytes())?;
                     out.write_all(b"\n")
                 })()
             } else {
@@ -72,6 +76,7 @@ fn write_sentences(
 }
 
 fn parallel_sentences(
+    offset: u64,
     text: &str,
     workers: usize,
     quotes: QuotePolicy,
@@ -79,6 +84,8 @@ fn parallel_sentences(
     spans: bool,
     out: &mut impl Write,
 ) -> io::Result<()> {
+    let chunk_offset =
+        |chunk: &str| offset + (chunk.as_ptr() as usize - text.as_ptr() as usize) as u64;
     let chunk_bytes = text
         .len()
         .div_ceil(workers)
@@ -89,15 +96,22 @@ fn parallel_sentences(
             return Ok(());
         };
         if chunks.peek().is_none() {
-            return write_sentences(text, first, quotes, attribution, spans, out);
+            return write_sentences(chunk_offset(first), first, quotes, attribution, spans, out);
         }
         std::thread::scope(|scope| -> io::Result<()> {
             let mut batch = Vec::new();
             for chunk in std::iter::once(first).chain(chunks.by_ref().take(workers - 1)) {
                 batch.push(std::thread::Builder::new().spawn_scoped(scope, move || {
                     let mut buffer = Vec::new();
-                    write_sentences(text, chunk, quotes, attribution, spans, &mut buffer)
-                        .expect("writing to a vector cannot fail");
+                    write_sentences(
+                        chunk_offset(chunk),
+                        chunk,
+                        quotes,
+                        attribution,
+                        spans,
+                        &mut buffer,
+                    )
+                    .expect("writing to a vector cannot fail");
                     buffer
                 })?);
             }
@@ -116,6 +130,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mut attribution = false;
     let mut spans = false;
     let mut workers = None;
+    let mut validate_first = false;
     let mut paragraph_mode = ParagraphMode::default();
     let delimiters = match mode.as_str() {
         "--help" | "-h" => {
@@ -136,6 +151,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 match arg.as_str() {
                     "--join-attribution" if !attribution => attribution = true,
                     "--spans" if !spans => spans = true,
+                    "--validate-first" if !validate_first => validate_first = true,
                     "--threads" if workers.is_none() => {
                         workers = Some(
                             args.next()
@@ -162,6 +178,36 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
         _ => return Err(USAGE.into()),
     };
+    let stdout = io::stdout().lock();
+    let mut out = if stdout.is_terminal() {
+        io::BufWriter::new(stdout)
+    } else {
+        io::BufWriter::with_capacity(64 * 1024, stdout)
+    };
+    let count = workers.filter(|n| n.get() > 1).map_or(1, |n| {
+        n.get().min(
+            std::thread::available_parallelism()
+                .unwrap_or(NonZeroUsize::MIN)
+                .get(),
+        )
+    });
+    let write_batch = |text: &str, offset, out: &mut _| {
+        if count > 1 && text.len() >= 512 * 1024 {
+            parallel_sentences(offset, text, count, quotes, attribution, spans, out)
+        } else {
+            write_sentences(offset, text, quotes, attribution, spans, out)
+        }
+    };
+    if mode == "sentences" && !validate_first {
+        let mut offset = 0;
+        let target = NonZeroUsize::new(count.min(16) * 512 * 1024).unwrap();
+        read_sentence_chunks(io::stdin().lock(), target, attribution, |text| {
+            write_batch(text, offset, &mut out)?;
+            offset += text.len() as u64;
+            out.flush()
+        })?;
+        return Ok(());
+    }
     let mut input = Vec::new();
     #[cfg(unix)]
     {
@@ -180,26 +226,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             "stream did not contain valid UTF-8",
         )
     })?;
-    let stdout = io::stdout().lock();
-    let mut out = if stdout.is_terminal() {
-        io::BufWriter::new(stdout)
-    } else {
-        io::BufWriter::with_capacity(64 * 1024, stdout)
-    };
     if mode == "sentences" {
-        let count = match workers {
-            Some(n) if n.get() > 1 && text.len() >= 512 * 1024 => n.get().min(
-                std::thread::available_parallelism()
-                    .unwrap_or(NonZeroUsize::MIN)
-                    .get(),
-            ),
-            _ => 1,
-        };
-        if count == 1 {
-            write_sentences(text, text, quotes, attribution, spans, &mut out)?;
-        } else {
-            parallel_sentences(text, count, quotes, attribution, spans, &mut out)?;
-        }
+        write_batch(text, 0, &mut out)?;
     } else {
         let mut first = true;
         let mut result = Ok(());

@@ -295,11 +295,7 @@ pub fn sentence_chunks(
         let target = target_bytes.get().min(text.len());
         let end = memchr_iter(b'\n', &text.as_bytes()[target..])
             .map(|offset| target + offset)
-            .find(|&i| {
-                let next =
-                    text[i + 1..].trim_start_matches(|c: char| c != '\n' && c.is_whitespace());
-                !reporting_onset(next)
-            })
+            .find(|&i| !starts_reporting_line(&text[i + 1..]))
             .unwrap_or(text.len());
         // Keep the newline on the right. Only byte zero of the original input
         // receives the special leading-punctuation rule.
@@ -307,6 +303,72 @@ pub fn sentence_chunks(
         text = rest;
         Some(chunk)
     })
+}
+
+fn starts_reporting_line(line: &str) -> bool {
+    reporting_onset(line.trim_start_matches(|c: char| c != '\n' && c.is_whitespace()))
+}
+
+/// Chunks concatenate to the original input and can be segmented independently
+/// with the same attribution setting. A long line or joined attribution can
+/// exceed `target_bytes`. On error, earlier chunks may already have reached `consume`.
+pub fn read_sentence_chunks(
+    mut input: impl std::io::BufRead,
+    target_bytes: std::num::NonZeroUsize,
+    join_attribution: bool,
+    mut consume: impl FnMut(&str) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    use std::io::{self, Read};
+
+    fn utf8(bytes: &[u8]) -> io::Result<&str> {
+        simdutf8::basic::from_utf8(bytes).map_err(|_| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                "stream did not contain valid UTF-8",
+            )
+        })
+    }
+    let mut batch = Vec::new();
+    let mut next_line = String::new();
+    'batches: loop {
+        let wanted = target_bytes.get().saturating_sub(batch.len()).max(1);
+        let read = input.by_ref().take(wanted as u64).read_to_end(&mut batch)?;
+        if read < wanted {
+            break;
+        }
+        if !batch.ends_with(b"\n") {
+            input.read_until(b'\n', &mut batch)?;
+        }
+        if join_attribution && let Some(prefix) = batch.strip_suffix(b"\n") {
+            let start = memchr::memrchr(b'\n', prefix).map_or(0, |i| i + 1);
+            let mut may_join = ends_in_short_quote(utf8(&prefix[start..])?.trim_end());
+            while may_join {
+                if input.read_line(&mut next_line)? == 0 {
+                    break 'batches;
+                }
+                if !starts_reporting_line(&next_line) {
+                    break;
+                }
+                may_join = next_line.ends_with('\n') && ends_in_short_quote(next_line.trim_end());
+                batch.extend_from_slice(next_line.as_bytes());
+                next_line.clear();
+            }
+        }
+        let Some(prefix) = batch.strip_suffix(b"\n") else {
+            break;
+        };
+        if !prefix.is_empty() {
+            consume(utf8(prefix)?)?;
+        }
+        batch.clear();
+        batch.push(b'\n');
+        batch.extend_from_slice(next_line.as_bytes());
+        next_line.clear();
+    }
+    if !batch.is_empty() {
+        consume(utf8(&batch)?)?;
+    }
+    Ok(())
 }
 
 fn ends_in_short_quote(text: &str) -> bool {

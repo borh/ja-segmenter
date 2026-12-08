@@ -42,6 +42,8 @@ printf '「帰る」\nと言った。次へ。' | nix run . -- sentences --join-
 
 Each pair of numbers is a UTF-8 byte range with an exclusive end. The first sentence includes the newline. The second sentence, `次へ。`, starts at byte 28.
 
+The sentence command reads files and pipes in batches. A batch can grow to fit a physical line or a quotation with its reporting clauses. If the input contains invalid UTF-8, the command exits with an error. Earlier batches may already be on stdout. Use `--validate-first` to check the entire input before writing.
+
 Choose the paragraph mode that matches the source layout. The CLI prints a blank line between output paragraphs.
 
 | Command | Paragraph boundary |
@@ -135,7 +137,7 @@ Elapsed time includes process startup, segmentation and text output, with memory
 
 ## Peak memory
 
-The CLI holds the input in memory to validate UTF-8 before writing output. The CLI performance tables report peak resident memory (RSS) for each quote policy.
+The published CLI measurements used whole-input validation, available with `sentences --validate-first`. The paragraph and delimiter commands validate the whole input.
 
 ### File and pipe input
 
