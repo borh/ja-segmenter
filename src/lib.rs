@@ -5,6 +5,21 @@ mod candidates;
 #[cfg(target_arch = "aarch64")]
 mod neon;
 
+#[cfg(all(
+    target_os = "macos",
+    target_arch = "aarch64",
+    target_endian = "little",
+    target_feature = "neon"
+))]
+mod utf8;
+#[cfg(not(all(
+    target_os = "macos",
+    target_arch = "aarch64",
+    target_endian = "little",
+    target_feature = "neon"
+)))]
+use simdutf8::basic as utf8;
+
 use aho_corasick::{AhoCorasick, MatchKind};
 use memchr::memchr_iter;
 
@@ -321,7 +336,7 @@ pub fn read_sentence_chunks(
     use std::io::{self, Read};
 
     fn utf8(bytes: &[u8]) -> io::Result<&str> {
-        simdutf8::basic::from_utf8(bytes).map_err(|_| {
+        utf8::from_utf8(bytes).map_err(|_| {
             io::Error::new(
                 io::ErrorKind::InvalidData,
                 "stream did not contain valid UTF-8",
