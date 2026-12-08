@@ -359,3 +359,71 @@ fn paragraph_boundaries_follow_the_selected_layout() {
         assert_eq!(actual, expected, "{mode:?}");
     }
 }
+
+#[test]
+fn sentence_options_and_modes_work_without_the_command_name() {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+
+    for args in [
+        &["sentences", "keep-quotes", "--spans"][..],
+        &["--spans", "keep-quotes"],
+        &["keep-quotes", "--spans"],
+    ] {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_ja-segmenter"))
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all("「甲。乙」。次".as_bytes())
+            .unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert!(output.status.success());
+        assert_eq!(output.stdout, b"0\t18\n18\t21\n");
+    }
+}
+
+#[test]
+fn cli_help_and_argument_errors_use_separate_output_streams() {
+    use std::process::Command;
+    let cli = || Command::new(env!("CARGO_BIN_EXE_ja-segmenter"));
+    for args in [
+        ["sentences", "-h"],
+        ["paragraphs", "--help"],
+        ["help", "delimiters"],
+    ] {
+        let result = cli().args(args).output().unwrap();
+        assert!(result.status.success());
+        assert!(result.stdout.starts_with(b"Usage:"));
+        assert!(result.stderr.is_empty());
+    }
+    for (args, expected) in [
+        (&["--threads"][..], "positive integer"),
+        (&["--threads", "0"], "positive integer"),
+        (&["--spans", "--spans"], "duplicate option"),
+        (&["paragraphs", "invalid"], "invalid"),
+    ] {
+        let result = cli().args(args).output().unwrap();
+        assert!(!result.status.success());
+        assert!(result.stdout.is_empty());
+        assert!(String::from_utf8_lossy(&result.stderr).contains(expected));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn non_utf8_arguments_produce_a_cli_error() {
+    use std::{ffi::OsStr, os::unix::ffi::OsStrExt, process::Command};
+    let result = Command::new(env!("CARGO_BIN_EXE_ja-segmenter"))
+        .arg("delimiters")
+        .arg(OsStr::from_bytes(b"\xff"))
+        .output()
+        .unwrap();
+    assert_eq!(result.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&result.stderr).contains("argument must be valid UTF-8"));
+}

@@ -4,41 +4,58 @@ use ja_segmenter::{
 use std::io::{self, IsTerminal, Read, Write};
 use std::num::NonZeroUsize;
 
-const USAGE: &str = "ja-segmenter [sentences [split-quotes|keep-quotes] [--join-attribution] [--spans] [--threads N] [--validate-first] | paragraphs [blank-line|line|indented] | delimiters STRING...] < input.txt";
-
-const HELP: &str = r#"Split Japanese UTF-8 text from standard input and write the segments to standard output.
+const OVERVIEW: &str = "Split Japanese UTF-8 text from stdin and write segments to stdout.
 
 Usage
-  ja-segmenter [sentences [MODE] [--join-attribution] [--spans] [--threads N] [--validate-first]] < input.txt
-  ja-segmenter paragraphs [MODE] < input.txt
-  ja-segmenter delimiters STRING... < input.txt
+  ja-segmenter [sentences] [MODE] [OPTIONS]
+  ja-segmenter paragraphs [MODE]
+  ja-segmenter delimiters STRING...
+  ja-segmenter help [COMMAND]
+  ja-segmenter --version";
 
-Sentences (default)
-  split-quotes Apply sentence punctuation rules inside corner quotes too (default).
-  keep-quotes  Keep matched 「…」 and 『…』 intact on the same line.
+const SENTENCES: &str = "Sentences (default)
+  split-quotes       Split inside corner quotes (default).
+  keep-quotes        Keep matched 「…」 and 『…』 intact on the same line.
 
-  --join-attribution  Join a short quote to a likely reporting clause on the next line.
+  --join-attribution Join a short quote to a reporting clause on the next line.
+  --spans            Write tab-separated start and exclusive end byte offsets.
+                     Use spans when a sentence can contain a newline.
+  --threads N        Use up to N workers, preserving order (default 1).
+  --validate-first   Check the entire input for valid UTF-8 before writing.
+                     By default, a late input error can leave earlier batches on stdout.";
 
-  --spans      Write start and exclusive end UTF-8 byte offsets, separated by a tab.
-               Use spans when a sentence can contain a newline.
-  --threads N  Use up to N workers on large inputs, preserving order (default 1).
-  --validate-first  Check the entire input for valid UTF-8 before writing.
-                    By default, a late input error can leave earlier batches on stdout.
-
-Paragraphs
+const PARAGRAPHS: &str = "Paragraphs
   blank-line   Separate paragraphs at whitespace-only lines (default).
   line         Treat each nonblank line as one paragraph.
-  indented     Start a paragraph at a line beginning with an ideographic space (U+3000)
-               or after a blank line. Keep other line breaks inside the paragraph.
+  indented     Start a paragraph after a blank line or at an ideographic space (U+3000).";
 
-Other commands
-  delimiters   Split after each literal delimiter, keeping it with the preceding text.
-               Use the longest delimiter when several start at the same position.
+const DELIMITERS: &str = "Delimiters
+  Supply one or more nonempty literal strings, including any leading hyphens.
+  Keep each delimiter with the preceding text. The longest match at a position wins.";
 
-Examples
-  ja-segmenter sentences keep-quotes < novel.txt
-  ja-segmenter sentences --join-attribution --spans < dialogue.txt
-  ja-segmenter delimiters '。' '！？' < notes.txt"#;
+fn help(topic: Option<&str>) -> Result<(), Box<dyn std::error::Error>> {
+    let mut out = io::stdout().lock();
+    match topic {
+        Some("sentences") => writeln!(
+            out,
+            "Usage: ja-segmenter [sentences] [MODE] [OPTIONS]\n\n{SENTENCES}"
+        )?,
+        Some("paragraphs") => {
+            writeln!(out, "Usage: ja-segmenter paragraphs [MODE]\n\n{PARAGRAPHS}")?
+        }
+        Some("delimiters") => writeln!(
+            out,
+            "Usage: ja-segmenter delimiters STRING...\n\n{DELIMITERS}"
+        )?,
+        Some(name) => return Err(format!("unknown help topic {name:?}").into()),
+        None => writeln!(
+            out,
+            "{OVERVIEW}\n\n{SENTENCES}\n\n{PARAGRAPHS}\n\n{DELIMITERS}"
+        )?,
+    }
+    out.flush()?;
+    Ok(())
+}
 
 fn write_sentences(
     offset: u64,
@@ -124,60 +141,96 @@ fn parallel_sentences(
 }
 
 fn run() -> Result<(), Box<dyn std::error::Error>> {
-    let mut args = std::env::args().skip(1);
-    let mode = args.next().unwrap_or_else(|| "sentences".into());
-    let mut quotes = QuotePolicy::default();
+    let arguments = std::env::args_os()
+        .skip(1)
+        .map(|arg| {
+            arg.into_string()
+                .map_err(|arg| format!("argument must be valid UTF-8: {arg:?}"))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut args = arguments.iter().map(String::as_str).peekable();
+    let mode = match args.peek().copied() {
+        Some("help" | "-h" | "--help") => {
+            args.next();
+            let topic = args.next();
+            if let Some(extra) = args.next() {
+                return Err(format!("unexpected help argument {extra:?}").into());
+            }
+            return help(topic);
+        }
+        Some("--version" | "-V") if arguments.len() == 1 => {
+            writeln!(
+                io::stdout().lock(),
+                "ja-segmenter {}",
+                env!("CARGO_PKG_VERSION")
+            )?;
+            return Ok(());
+        }
+        Some("sentences" | "paragraphs" | "delimiters") => args.next().unwrap(),
+        Some("split-quotes" | "keep-quotes") | None => "sentences",
+        Some(option) if option.starts_with('-') => "sentences",
+        Some(name) => {
+            return Err(format!("unknown command {name:?}; see 'ja-segmenter --help'").into());
+        }
+    };
+    if mode != "delimiters" && args.clone().any(|arg| matches!(arg, "-h" | "--help")) {
+        return help(Some(mode));
+    }
+    let mut quote_mode = None;
     let mut attribution = false;
     let mut spans = false;
     let mut workers = None;
     let mut validate_first = false;
     let mut paragraph_mode = ParagraphMode::default();
-    let delimiters = match mode.as_str() {
-        "--help" | "-h" => {
-            println!("{HELP}");
-            return Ok(());
-        }
+    let delimiters = match mode {
         "delimiters" => Some(Delimiters::new(&args.collect::<Vec<_>>())?),
         "sentences" => {
-            let mut args = args.peekable();
-            if args.peek().is_some_and(|arg| !arg.starts_with("--")) {
-                quotes = match args.next().as_deref() {
-                    Some("keep-quotes") => QuotePolicy::Keep,
-                    Some("split-quotes") => QuotePolicy::Split,
-                    _ => return Err(USAGE.into()),
-                };
-            }
             while let Some(arg) = args.next() {
-                match arg.as_str() {
+                match arg {
+                    "keep-quotes" | "split-quotes" if quote_mode.is_some() => {
+                        return Err("supply only one sentence mode".into());
+                    }
+                    "keep-quotes" => quote_mode = Some(QuotePolicy::Keep),
+                    "split-quotes" => quote_mode = Some(QuotePolicy::Split),
                     "--join-attribution" if !attribution => attribution = true,
                     "--spans" if !spans => spans = true,
                     "--validate-first" if !validate_first => validate_first = true,
                     "--threads" if workers.is_none() => {
-                        workers = Some(
-                            args.next()
-                                .and_then(|n| n.parse::<NonZeroUsize>().ok())
-                                .ok_or(USAGE)?,
-                        );
+                        let value = args.next().ok_or("--threads requires a positive integer")?;
+                        workers = Some(value.parse::<NonZeroUsize>().map_err(|_| {
+                            format!("--threads requires a positive integer, got {value:?}")
+                        })?);
                     }
-                    _ => return Err(USAGE.into()),
+                    "--join-attribution" | "--spans" | "--validate-first" | "--threads" => {
+                        return Err(format!("duplicate option {arg}").into());
+                    }
+                    _ => return Err(format!(
+                        "unexpected sentence argument {arg:?}; see 'ja-segmenter help sentences'"
+                    )
+                    .into()),
                 }
             }
             None
         }
         "paragraphs" => {
-            paragraph_mode = match args.next().as_deref() {
-                None | Some("blank-line") => ParagraphMode::BlankLine,
-                Some("line") => ParagraphMode::Line,
-                Some("indented") => ParagraphMode::Indented,
-                _ => return Err(USAGE.into()),
-            };
-            if args.next().is_some() {
-                return Err(USAGE.into());
+            paragraph_mode =
+                match args.next() {
+                    None | Some("blank-line") => ParagraphMode::BlankLine,
+                    Some("line") => ParagraphMode::Line,
+                    Some("indented") => ParagraphMode::Indented,
+                    Some(value) => return Err(format!(
+                        "unknown paragraph mode {value:?}; expected blank-line, line, or indented"
+                    )
+                    .into()),
+                };
+            if let Some(extra) = args.next() {
+                return Err(format!("unexpected paragraph argument {extra:?}").into());
             }
             None
         }
-        _ => return Err(USAGE.into()),
+        _ => unreachable!(),
     };
+    let quotes = quote_mode.unwrap_or_default();
     let stdout = io::stdout().lock();
     let mut out = if stdout.is_terminal() {
         io::BufWriter::new(stdout)
@@ -260,7 +313,7 @@ fn main() {
         {
             return;
         }
-        eprintln!("{e}");
+        let _ = writeln!(io::stderr().lock(), "ja-segmenter: {e}");
         std::process::exit(1);
     }
 }

@@ -29,6 +29,8 @@ Both examples above select `keep-quotes` and print two sentences.
 次へ。
 ```
 
+You can omit `sentences` when passing sentence options, for example `ja-segmenter --spans < input.txt`. Use `ja-segmenter help paragraphs` or `ja-segmenter help delimiters` for the other commands. Every argument after `delimiters` is a literal delimiter.
+
 In this example, `「帰る」` is on one line and `と言った。` (“said”) begins the next. Add `--join-attribution` to either quotation policy to keep a short quotation with a likely reporting clause on the next line. Add `--spans` to see where each sentence starts and ends in the original text.
 
 ```sh
