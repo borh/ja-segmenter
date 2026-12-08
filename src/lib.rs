@@ -169,7 +169,7 @@ impl SentenceRules<'_> {
                     '(' | '（' | '【' | '［' | '〔' | '〈' | '《' => {
                         depth = depth.saturating_sub(1)
                     }
-                    c if self.ending(c) => {
+                    c if i + c.len_utf8() < line.len() && self.ending(c) => {
                         let at = base + i;
                         let suppressed = self.ending(next)
                             || matches!(
