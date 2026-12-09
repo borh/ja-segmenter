@@ -154,14 +154,21 @@ fn dense_terminators_preserve_the_first_cut_and_cross_block_lookahead() {
             "？！笑",
             "「。」",
             "（）",
+            "１２３（甲。乙）。次",
+            "１２３［甲。乙］。次",
+            "１２３【甲。乙】。次",
+            "１２３〔甲。乙〕。次",
+            "１２３〈甲。乙〉。次",
+            "１２３《甲。乙》。次",
             "１２",
         ] {
             let text = format!(
-                "{}{}次。\n{}{}終。",
+                "{}{}次。\n{}{}終。{}",
                 "x".repeat(pad),
                 run.repeat(40),
                 "甲".repeat(64 - pad),
-                run.repeat(32)
+                run.repeat(32),
+                "x".repeat(pad)
             );
             for mode in MODES {
                 assert_eq!(

@@ -287,6 +287,21 @@ fn push_distance(bytes: &mut Vec<u8>, mut distance: usize) {
     }
 }
 
+#[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
+const fn candidate_lead_table<const N: usize>() -> [u8; N] {
+    let leads = [b'!', b'?', b'.', b'(', b')', 0xe2, 0xef];
+    let mut table = [0xff; N];
+    let mut i = 0;
+    while i < leads.len() {
+        let byte = leads[i];
+        let slot = byte as usize & (N - 1);
+        assert!(table[slot] == 0xff);
+        table[slot] = byte;
+        i += 1;
+    }
+    table
+}
+
 #[inline]
 fn reverse_chars(line: &str, mut next: char, mut visit: impl FnMut(usize, char, char)) {
     for (i, c) in line.char_indices().rev() {

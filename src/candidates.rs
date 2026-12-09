@@ -114,18 +114,7 @@ unsafe fn try_visit_vbmi_block(
 ) -> bool {
     // VPERMB indexes by the low six bits. The full-byte comparison rejects
     // other bytes with the same index, including zeros from inactive lanes.
-    const LUT: [u8; 64] = {
-        let mut table = [255; 64];
-        let marks = [b'!', b'?', b'.', b'(', b')', 0xe2, 0xef];
-        let mut i = 0;
-        while i < marks.len() {
-            let slot = (marks[i] & 63) as usize;
-            assert!(table[slot] == 255);
-            table[slot] = marks[i];
-            i += 1;
-        }
-        table
-    };
+    const LUT: [u8; 64] = super::candidate_lead_table();
     let lut = unsafe { _mm512_loadu_si512(LUT.as_ptr().cast()) };
     let block = &line.as_bytes()[start..end];
     assert!((1..=64).contains(&block.len()));
