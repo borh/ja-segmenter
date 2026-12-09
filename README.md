@@ -38,13 +38,17 @@ printf '「帰る」\nと言った。次へ。' | nix run . -- sentences --join-
 28	37
 ```
 
-Each row gives the start and exclusive end of a sentence in UTF-8 bytes.
+Each row gives the start and exclusive end in bytes of the original input, including when malformed UTF-8 has been replaced in the text output.
 
 All three commands accept `--jsonl` to write one JSON string per segment, with embedded newlines escaped. Use `ja-segmenter --jsonl delimiters '。'` because every argument after `delimiters` is literal. For sentence output, `--jsonl` and `--spans` are mutually exclusive.
 
 Exit status is 0 on success (including when a downstream reader closes the pipe), 1 for input or I/O errors, and 2 for invalid arguments. Diagnostics go to stderr.
 
-The sentence command reads stdin in batches and preserves input order with multiple workers (`--threads 4` or `--threads=4`). A batch can grow to fit a physical line or a quotation with its reporting clauses. If the input contains invalid UTF-8, the command exits with an error. Earlier batches may already be on stdout. Use `--validate-first` to check the entire input before writing.
+The sentence command reads stdin in batches and preserves input order with multiple workers (`--threads 4` or `--threads=4`). A batch can grow to fit a physical line or a quotation with its reporting clauses.
+
+All three commands accept damaged UTF-8 on stdin. Each malformed sequence is replaced with `�` using Unicode maximal-subpart substitution. The first repair produces one warning on stderr with its zero-based source byte offset. Successful recovery exits with status 0.
+
+For pipelines that previously relied on malformed input causing an error, pass `--strict-utf8`. This exits with status 1 and reports the first affected byte. Earlier sentence batches may already be on stdout. Use `sentences --validate-first` to validate the entire input before writing anything. Place global flags before `delimiters`, as in `ja-segmenter --strict-utf8 --jsonl delimiters '。'`.
 
 For live input, use `--line-buffered` to flush each completed line while stdin stays open. Choose either `--line-buffered` or `--validate-first`. With `--join-attribution`, a short quotation at the end of a line can delay output until its reporting clause ends or stdin closes.
 
@@ -90,78 +94,60 @@ Compared with a standard release build, median CLI runtime with PGO ranged from 
 
 ## Japanese sentence segmentation benchmark
 
-The benchmark scores internal sentence boundaries in 77 development reviews from [Quasi Japanese Reviews](https://github.com/megagonlabs/quasi_japanese_reviews/tree/2a69131592b85d30b33ebb99860b101e9f3c8d27) and 66 diagnostic passages from [ja-senter-benchmark](https://github.com/hkiyomaru/ja-senter-benchmark/tree/f4cb5a54f7427c765fa156291eec36e3bdbcd017). Each review input joins the original utterances without adding punctuation or spaces. Micro-F1 covers only documents whose predicted spans align with the input. A dash in the throughput column indicates that at least one document failed to align.
+<!-- release-benchmarks: 649f158abe5154f440df694db5c4d47f2393ae8d7cd6e3f468f484ffa9245091 -->
 
-In the Rust rows, `+join` enables `--join-attribution`. Throughput measures warm, single-document segmentation on one hardware thread on a Ryzen 9 7950X3D (CCD0/3D V-Cache chiplet). [Benchmark script](scripts/benchmark_segmenters.py) · [Dependency versions](scripts/segmenter-benchmark-requirements.txt)
+Reviews covers 77 development documents from [Quasi Japanese Reviews](https://github.com/megagonlabs/quasi_japanese_reviews/tree/2a69131592b85d30b33ebb99860b101e9f3c8d27). Each review joins the original utterances without adding spaces or punctuation. Diagnostics covers 66 passages from [ja-senter-benchmark](https://github.com/hkiyomaru/ja-senter-benchmark/tree/f4cb5a54f7427c765fa156291eec36e3bdbcd017).
 
-On Linux with GNU time, pass `--memory` to `benchmark_segmenters.py` or `benchmark_cli.py`. Peak RSS is the median of three fresh processes per configuration, measured separately from throughput. The library figures include the benchmark worker, language runtime, and any loaded model.
+Micro-F1 measures internal sentence boundaries on aligned documents. Parentheses give the aligned count over the total. A dash marks throughput when any document failed to align. Throughput measures warm, single-document segmentation on one hardware thread. Peak RSS includes the worker, runtime and loaded model. In the Rust rows, `+join` enables `--join-attribution`. [Methods and reproduction](docs/benchmarks.md)
+
+Benchmark host: AMD Ryzen 9 7950X3D 16-Core Processor, L3 cache 98304K.
 
 | Configuration | Version measured | Reviews F1 (aligned) | MB/s | Peak RSS (MiB) | Diagnostics F1 (aligned) | MB/s | Peak RSS (MiB) |
 |---|---|---:|---:|---:|---:|---:|---:|
-| `rust-split-quotes` | 0.1.0 | 0.9949 (77/77) | 2,298.033 | 2.4 | 0.8618 (66/66) | 1,017.610 | 2.1 |
-| `rust-keep-quotes` | 0.1.0 | 0.9949 (77/77) | 2,380.477 | 2.2 | 0.8653 (66/66) | 1,035.617 | 2.0 |
-| `rust-split-quotes+join` | 0.1.0 | 0.9949 (77/77) | 2,136.424 | 2.2 | 0.8618 (66/66) | 1,158.042 | 2.1 |
-| `rust-keep-quotes+join` | 0.1.0 | 0.9949 (77/77) | 2,085.840 | 2.4 | 0.8653 (66/66) | 886.787 | 2.1 |
-| `intl-ja` | [Node 24.22.2](https://nodejs.org/api/intl.html), ICU 78.3 | 0.9934 (77/77) | 167.421 | 60.8 | 0.8046 (66/66) | 135.462 | 59.8 |
-| `sentence-splitter` | [5.1.0](https://www.npmjs.com/package/sentence-splitter/v/5.1.0) | 0.9956 (77/77) | 47.522 | 69.3 | 0.8571 (66/66) | 12.331 | 69.1 |
-| `bunkai` (rules only) | [1.5.7](https://pypi.org/project/bunkai/1.5.7/) | 0.9963 (77/77) | 0.153 | 165.9 | 0.8669 (66/66) | 0.149 | 164.3 |
-| `ginza` | [5.3.1](https://pypi.org/project/ginza/5.3.1/) (ja_ginza 5.3.0) | 0.9876 (77/77) | 0.014 | 502.4 | 0.8603 (66/66) | 0.012 | 494.6 |
-| `spacy-sentencizer` (blank Japanese pipeline) | [3.8.18](https://pypi.org/project/spacy/3.8.18/) | 0.9802 (77/77) | 0.764 | 249.0 | 0.7984 (66/66) | 0.652 | 239.0 |
-| `pysbd` | [0.3.4](https://pypi.org/project/pysbd/0.3.4/) | 0.9956 (77/77) | 1.501 | 26.4 | 0.8327 (66/66) | 1.830 | 26.2 |
-| `ja-sentence-segmenter` | [0.0.2](https://pypi.org/project/ja-sentence-segmenter/0.0.2/) | 0.9956 (77/77) | 56.948 | 25.2 | 0.8168 (66/66) | 42.143 | 24.9 |
-| `sentencex` | [1.0.35](https://pypi.org/project/sentencex/1.0.35/) | 0.9875 (77/77) | 79.334 | 28.0 | 0.8050 (66/66) | 63.623 | 28.3 |
-| `sentsplit` | [1.0.8](https://pypi.org/project/sentsplit/1.0.8/) | 0.9654 (77/77) | 0.681 | 42.1 | 0.8067 (66/66) | 0.685 | 41.9 |
-| `rhoknp` (`RegexSenter`) | [1.8.2](https://pypi.org/project/rhoknp/1.8.2/) | 0.9956 (77/77) | 8.762 | 27.4 | 0.8699 (66/66) | 4.819 | 27.0 |
-| `hasami` | [0.0.1](https://pypi.org/project/hasami/0.0.1/) | 0.9956 (77/77) | 82.857 | 25.1 | 0.8608 (65/66) | — | 24.9 |
-| `sengiri` | [0.2.3](https://pypi.org/project/sengiri/0.2.3/) | 0.9484 (76/77) | — | 51.5 | 0.7200 (53/66) | — | 46.9 |
-| [`sat-3l-sm`](https://huggingface.co/segment-any-text/sat-3l-sm/tree/137da054051ad9f1eac42025f758db4ac9f22535) | wtpsplit-lite [0.2.0](https://pypi.org/project/wtpsplit-lite/0.2.0/) | 0.9978 (77/77) | 0.015 | 1,136.3 | 0.9249 (66/66) | 0.012 | 1,135.9 |
-| `kuzukiri` | [0.1.3](https://pypi.org/project/kuzukiri/0.1.3/) | 0.9926 (77/77) | 97.702 | 24.2 | 0.8618 (66/66) | 88.162 | 23.8 |
+| `rust-split-quotes` | 0.2.0 | 0.9949 (77/77) | 2,399.787 | 2.4 | 0.8618 (66/66) | 1,458.466 | 2.1 |
+| `rust-split-quotes+join` | 0.2.0 | 0.9949 (77/77) | 2,225.558 | 2.3 | 0.8618 (66/66) | 1,337.141 | 2.2 |
+| `rust-keep-quotes` | 0.2.0 | 0.9949 (77/77) | 2,476.096 | 2.4 | 0.8653 (66/66) | 1,101.593 | 2.0 |
+| `rust-keep-quotes+join` | 0.2.0 | 0.9949 (77/77) | 2,247.711 | 2.2 | 0.8653 (66/66) | 1,032.805 | 2.0 |
+| `intl-ja` | [Node 24.22.3](https://nodejs.org/api/intl.html), ICU 78.3 | 0.9934 (77/77) | 157.518 | 59.8 | 0.8046 (66/66) | 137.860 | 57.0 |
+| `sentence-splitter` | [5.1.0](https://www.npmjs.com/package/sentence-splitter/v/5.1.0) | 0.9956 (77/77) | 46.659 | 68.8 | 0.8571 (66/66) | 14.466 | 66.4 |
+| `bunkai` (rules only) | [1.5.7](https://pypi.org/project/bunkai/1.5.7/) | 0.9963 (77/77) | 0.151 | 165.9 | 0.8669 (66/66) | 0.146 | 164.2 |
+| `ginza` | [5.3.1](https://pypi.org/project/ginza/5.3.1/) (ja_ginza 5.3.0) | 0.9876 (77/77) | 0.014 | 501.7 | 0.8603 (66/66) | 0.012 | 492.8 |
+| `spacy-sentencizer` (blank Japanese pipeline) | [3.8.18](https://pypi.org/project/spacy/3.8.18/) | 0.9802 (77/77) | 0.748 | 249.1 | 0.7984 (66/66) | 0.656 | 238.8 |
+| `pysbd` | [0.3.4](https://pypi.org/project/pysbd/0.3.4/) | 0.9956 (77/77) | 1.556 | 26.4 | 0.8327 (66/66) | 1.816 | 26.1 |
+| `ja-sentence-segmenter` | [0.0.2](https://pypi.org/project/ja-sentence-segmenter/0.0.2/) | 0.9956 (77/77) | 56.661 | 25.1 | 0.8168 (66/66) | 41.911 | 24.9 |
+| `sentencex` | [1.0.35](https://pypi.org/project/sentencex/1.0.35/) | 0.9875 (77/77) | 80.408 | 27.9 | 0.8050 (66/66) | 63.386 | 28.0 |
+| `sentsplit` | [1.0.8](https://pypi.org/project/sentsplit/1.0.8/) | 0.9654 (77/77) | 0.813 | 42.1 | 0.8067 (66/66) | 0.660 | 41.9 |
+| `rhoknp` (`RegexSenter`) | [1.8.2](https://pypi.org/project/rhoknp/1.8.2/) | 0.9956 (77/77) | 8.601 | 27.1 | 0.8699 (66/66) | 4.528 | 26.9 |
+| `hasami` | [0.0.1](https://pypi.org/project/hasami/0.0.1/) | 0.9956 (77/77) | 83.758 | 25.0 | 0.8608 (65/66) | — | 24.9 |
+| `sengiri` | [0.2.3](https://pypi.org/project/sengiri/0.2.3/) | 0.9484 (76/77) | — | 51.5 | 0.7200 (53/66) | — | 47.1 |
+| [`sat-3l-sm`](https://huggingface.co/segment-any-text/sat-3l-sm/tree/137da054051ad9f1eac42025f758db4ac9f22535) | wtpsplit-lite [0.2.0](https://pypi.org/project/wtpsplit-lite/0.2.0/) | 0.9978 (77/77) | 0.015 | 1,135.9 | 0.9249 (66/66) | 0.012 | 1,136.4 |
+| `kuzukiri` | [0.1.3](https://pypi.org/project/kuzukiri/0.1.3/) | 0.9926 (77/77) | 98.272 | 24.2 | 0.8618 (66/66) | 85.719 | 24.0 |
 
-## CLI performance
+### CLI performance
 
-Elapsed time includes process startup, segmentation and text output, with memory-backed stdin and stdout on a Ryzen 9 7950X3D. The figures below used whole-input validation (`sentences --validate-first`). Bulk throughput uses 256 corpus copies per invocation. [CLI benchmark script](scripts/benchmark_cli.py)
+Timings include process startup, whole-input UTF-8 validation, segmentation and output. Both tables use memory-backed stdin and stdout.
 
 | Sentence mode (one copy) | Reviews (ms) | Peak RSS (MiB) | Diagnostics (ms) | Peak RSS (MiB) |
 |---|---:|---:|---:|---:|
-| `split-quotes` | 0.65 | 2.6 | 0.60 | 2.3 |
-| `split-quotes+join` | 0.65 | 2.6 | 0.60 | 2.4 |
-| `keep-quotes` | 0.65 | 2.6 | 0.59 | 2.4 |
-| `keep-quotes+join` | 0.66 | 2.7 | 0.63 | 2.4 |
+| `split-quotes` | 0.61 | 2.5 | 0.54 | 2.4 |
+| `split-quotes+join` | 0.61 | 2.7 | 0.54 | 2.4 |
+| `keep-quotes` | 0.61 | 2.7 | 0.54 | 2.4 |
+| `keep-quotes+join` | 0.61 | 2.6 | 0.55 | 2.4 |
 
 | Sentence mode (256 copies) | Reviews (MB/s) | Peak RSS (MiB) | Diagnostics (MB/s) | Peak RSS (MiB) |
 |---|---:|---:|---:|---:|
-| `split-quotes` | 1,118 | 18.9 | 876 | 7.9 |
-| `split-quotes+join` | 967 | 18.8 | 800 | 7.9 |
-| `keep-quotes` | 1,091 | 18.9 | 808 | 7.8 |
-| `keep-quotes+join` | 904 | 18.8 | 746 | 7.9 |
-
-### Comparing UTF-8 validators
-
-Use Python 3.11 or later and the Quasi Japanese Reviews revision listed under Datasets. Build both binaries with the same release settings. For PGO comparisons, train both on the same input.
-
-```sh
-python3 scripts/benchmark_cli_utf8.py /path/to/quasi_japanese_reviews ./baseline ./candidate > timings.json
-```
-
-The script compares end-to-end throughput on files of roughly 128 MiB of reviews, mixed Japanese and English, and ASCII-heavy text. It checks output hashes before timing, alternates the binaries across 16 pairs, and saves elapsed times for each pair. The default worker counts are 1 and 14. Set `--threads` to select others.
-
-## Peak memory
-
-The file and pipe measurements below also used whole-input validation. The paragraph and delimiter commands always validate the whole input before writing.
+| `split-quotes` | 901 | 18.9 | 1,194 | 7.8 |
+| `split-quotes+join` | 876 | 18.9 | 1,139 | 7.9 |
+| `keep-quotes` | 906 | 18.9 | 1,118 | 8.0 |
+| `keep-quotes+join` | 857 | 18.9 | 1,069 | 7.9 |
 
 ### File and pipe input
 
-The single-threaded benchmark uses `split-quotes` on repeated one-sentence lines. First-output latency includes process startup. Throughput includes reading all output. Each value is the median of seven runs on a Ryzen 9 7950X3D. [I/O benchmark](scripts/benchmark_cli_input.py)
+One worker processes repeated one-sentence lines with `split-quotes --validate-first`. First-output latency includes startup. Throughput includes reading all output.
 
 | Input (MiB) | Source | First output (ms) | MB/s | Peak RSS (MiB) |
 |---:|---|---:|---:|---:|
-| 1 | file | 1.18 | 364 | 3.1 |
-| 1 | pipe | 1.46 | 298 | 3.1 |
-| 64 | file | 12.44 | 830 | 66.3 |
-| 64 | pipe | 16.87 | 793 | 66.1 |
-
-Measure peak RSS for your own input with GNU time.
-
-```sh
-env time -f 'peak RSS: %M KiB' target/release/ja-segmenter sentences keep-quotes < input.txt > /dev/null
-```
+| 1 | file | 0.91 | 544 | 3.1 |
+| 1 | pipe | 1.09 | 476 | 3.4 |
+| 64 | file | 10.83 | 979 | 66.3 |
+| 64 | pipe | 16.96 | 882 | 66.5 |

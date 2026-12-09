@@ -5,20 +5,8 @@ mod candidates;
 #[cfg(target_arch = "aarch64")]
 mod neon;
 
-#[cfg(all(
-    target_os = "macos",
-    target_arch = "aarch64",
-    target_endian = "little",
-    target_feature = "neon"
-))]
-mod utf8;
-#[cfg(not(all(
-    target_os = "macos",
-    target_arch = "aarch64",
-    target_endian = "little",
-    target_feature = "neon"
-)))]
-use simdutf8::basic as utf8;
+mod stream;
+use stream::{ends_in_short_quote, reporting_onset, starts_reporting_line};
 
 use aho_corasick::{AhoCorasick, MatchKind};
 use memchr::memchr_iter;
@@ -341,103 +329,28 @@ pub fn sentence_chunks_with_attribution(
     })
 }
 
-fn starts_reporting_line(line: &str) -> bool {
-    reporting_onset(line.trim_start_matches(|c: char| c != '\n' && c.is_whitespace()))
-}
-
 /// Passes consecutive UTF-8 chunks to `consume`. Together they reproduce the input.
 /// Scan each chunk with the same attribution setting. A line or joined quotation can
 /// exceed `target_bytes`. On error, earlier chunks may already have reached `consume`.
 pub fn read_sentence_chunks(
-    mut input: impl std::io::BufRead,
+    input: impl std::io::BufRead,
     target_bytes: std::num::NonZeroUsize,
     join_attribution: bool,
     mut consume: impl FnMut(&str) -> std::io::Result<()>,
 ) -> std::io::Result<()> {
-    use std::io::{self, Read};
-
-    fn utf8(bytes: &[u8]) -> io::Result<&str> {
-        utf8::from_utf8(bytes).map_err(|_| {
-            io::Error::new(
-                io::ErrorKind::InvalidData,
+    stream::read_chunks(
+        input,
+        target_bytes,
+        join_attribution,
+        std::convert::identity,
+        |_| {
+            Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
                 "stream did not contain valid UTF-8",
-            )
-        })
-    }
-    let mut batch = Vec::new();
-    let mut next_line = String::new();
-    'batches: loop {
-        if batch.len() < target_bytes.get() || batch == b"\n" {
-            let wanted = target_bytes.get().saturating_sub(batch.len()).max(1);
-            if input.by_ref().take(wanted as u64).read_to_end(&mut batch)? < wanted {
-                break;
-            }
-        }
-        if !batch.ends_with(b"\n") {
-            input.read_until(b'\n', &mut batch)?;
-        }
-        if join_attribution && let Some(prefix) = batch.strip_suffix(b"\n") {
-            let start = memchr::memrchr(b'\n', prefix).map_or(0, |i| i + 1);
-            let mut may_join = ends_in_short_quote(utf8(&prefix[start..])?.trim_end());
-            while may_join {
-                if input.read_line(&mut next_line)? == 0 {
-                    break 'batches;
-                }
-                if !starts_reporting_line(&next_line) {
-                    break;
-                }
-                may_join = next_line.ends_with('\n') && ends_in_short_quote(next_line.trim_end());
-                batch.extend_from_slice(next_line.as_bytes());
-                next_line.clear();
-            }
-        }
-        let Some(prefix) = batch.strip_suffix(b"\n") else {
-            break;
-        };
-        if !prefix.is_empty() {
-            consume(utf8(prefix)?)?;
-        }
-        batch.clear();
-        batch.push(b'\n');
-        batch.extend_from_slice(next_line.as_bytes());
-        next_line.clear();
-    }
-    if !batch.is_empty() {
-        consume(utf8(&batch)?)?;
-    }
-    Ok(())
-}
-
-fn ends_in_short_quote(text: &str) -> bool {
-    let mut chars = text.chars().rev();
-    let opener = match chars.next() {
-        Some('」') => '「',
-        Some('』') => '『',
-        _ => return false,
-    };
-    for (length, ch) in chars.take(141).enumerate() {
-        if ch == opener {
-            return length > 0;
-        }
-        if matches!(ch, '「' | '」' | '『' | '』' | '\n') {
-            return false;
-        }
-    }
-    false
-}
-
-fn reporting_onset(text: &str) -> bool {
-    const EXCEPTIONS: [&str; 7] = [
-        "ところが",
-        "とても",
-        "とつぜん",
-        "とにかく",
-        "とりあえず",
-        "とくに",
-        "ときどき",
-    ];
-    (text.starts_with('と') || text.starts_with("って"))
-        && !EXCEPTIONS.iter().any(|prefix| text.starts_with(prefix))
+            ))
+        },
+        |_, text, _| consume(text),
+    )
 }
 
 fn emit_trimmed<'a>(s: &'a str, emit: &mut impl FnMut(&'a str)) {

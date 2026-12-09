@@ -1,15 +1,10 @@
 //! Reads length-prefixed UTF-8 documents and times only segmentation into byte spans.
-use ja_segmenter::{QuotePolicy, SentenceRules};
+use ja_segmenter::{ParagraphMode, QuotePolicy, SentenceRules};
 use std::io::{self, Read, Write};
 use std::time::Instant;
 
 fn main() -> io::Result<()> {
-    let mode = std::env::args().nth(1).expect("supply a sentence mode");
-    let policy = match mode.as_str() {
-        "keep-quotes" | "keep-quotes+join" => QuotePolicy::Keep,
-        "split-quotes" | "split-quotes+join" => QuotePolicy::Split,
-        _ => panic!("unknown sentence mode"),
-    };
+    let mode = std::env::args().nth(1).expect("supply a segmentation mode");
     let mut input = Vec::new();
     io::stdin().read_to_end(&mut input)?;
     let mut frame = input.as_slice();
@@ -28,10 +23,15 @@ fn main() -> io::Result<()> {
             let offset = s.as_ptr() as usize - text.as_ptr() as usize;
             spans.push((offset, offset + s.len()));
         };
-        if mode.ends_with("+join") {
-            rules.split_with_attribution(text, policy, emit);
-        } else {
-            rules.split_with_quotes(text, policy, emit);
+        match mode.as_str() {
+            "blank-line" => ParagraphMode::BlankLine.split(text, emit),
+            "line" => ParagraphMode::Line.split(text, emit),
+            "indented" => ParagraphMode::Indented.split(text, emit),
+            "keep-quotes" => rules.split_with_quotes(text, QuotePolicy::Keep, emit),
+            "split-quotes" => rules.split_with_quotes(text, QuotePolicy::Split, emit),
+            "keep-quotes+join" => rules.split_with_attribution(text, QuotePolicy::Keep, emit),
+            "split-quotes+join" => rules.split_with_attribution(text, QuotePolicy::Split, emit),
+            _ => panic!("unknown segmentation mode"),
         }
         let ns = start.elapsed().as_nanos();
         write!(out, "{ns}")?;

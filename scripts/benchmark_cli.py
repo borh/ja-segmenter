@@ -3,7 +3,6 @@
 """
 
 import argparse
-import hashlib
 import json
 import os
 import random
@@ -15,19 +14,23 @@ import time
 from pathlib import Path
 
 from benchmark_segmenters import references
-from benchmark_support import measure_memory
+from benchmark_support import digest, measure_memory
 
 parser = argparse.ArgumentParser(description="Time the release CLI on a pinned corpus checkout using memory-backed files (Linux).")
 parser.add_argument("checkout", type=Path)
 parser.add_argument("--binary", type=Path, default=Path("target/release/ja-segmenter"))
 parser.add_argument("--memory", action="store_true", help="measure CLI peak RSS (Linux, GNU time)")
+parser.add_argument("--validate-first", action="store_true", help="time whole-input validation")
 args = parser.parse_args()
 binary = args.binary.resolve()
 modes = {mode + suffix: [binary, "sentences", mode, *flags]
          for mode in ("split-quotes", "keep-quotes")
          for suffix, flags in [("", []), ("+join", ["--join-attribution"])]}
+if args.validate_first:
+    for command in modes.values():
+        command.append("--validate-first")
 rows, hashes, _ = references(args.checkout, "dev", None)
-result = {"binary_sha256": hashlib.sha256(binary.read_bytes()).hexdigest(),
+result = {"binary_sha256": digest(binary), "validate_first": args.validate_first,
           "input_files_sha256": hashes, "affinity": sorted(os.sched_getaffinity(0)), "inputs": {}}
 docs = [r["input"].encode() for r in rows]
 block = b"".join(doc + b"\n\n" for doc in docs)

@@ -41,8 +41,11 @@ def timed_run(command, source, expected_size):
     return {"first_ms": (first - start) / 1e6, "mb_s": expected_size * 1000 / elapsed}
 
 
-def benchmark(binary, directory):
+def benchmark(binary, directory, validate_first=False):
     command = [binary, "sentences", "split-quotes"]
+    strict_command = [*command, "--validate-first"]
+    if validate_first:
+        command = strict_command
     path = directory / "input"
     rss = directory / "rss"
     unit = "今日の天気を調べました。\n".encode()
@@ -69,16 +72,17 @@ def benchmark(binary, directory):
             stream.write(b"\xff")
         for kind in ("file", "pipe"):
             with open_input(path, kind) as source:
-                result = subprocess.run([*command, "--validate-first"], stdin=source,
+                result = subprocess.run(strict_command, stdin=source,
                                         capture_output=True, check=False)
             if result.returncode == 0 or result.stdout:
                 raise RuntimeError(f"invalid UTF-8 accepted or partial output written for {kind}")
-    return {"binary_sha256": digest(binary), "affinity": sorted(os.sched_getaffinity(0)), "raw": rows}
+    return {"binary_sha256": digest(binary), "validate_first": validate_first, "affinity": sorted(os.sched_getaffinity(0)), "raw": rows}
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", type=Path, default=Path("target/release/ja-segmenter"))
+    parser.add_argument("--validate-first", action="store_true", help="time whole-input validation")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as directory:
-        print(json.dumps(benchmark(args.binary.resolve(), Path(directory))))
+        print(json.dumps(benchmark(args.binary.resolve(), Path(directory), args.validate_first)))

@@ -123,23 +123,11 @@ fn attribution_can_join_the_last_segment_of_a_split_quotation() {
 
 #[test]
 fn attribution_cli_reports_utf8_offsets() {
-    use std::io::Write;
-    use std::process::{Command, Stdio};
-
-    let mut child = Command::new(env!("CARGO_BIN_EXE_ja-segmenter"))
-        .args(["sentences", "--join-attribution", "--spans"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()
-        .unwrap();
     let text = "　「北へ」\r\n　と言った。\n次。";
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(text.as_bytes())
-        .unwrap();
-    let output = child.wait_with_output().unwrap();
+    let output = run_bytes(
+        &["sentences", "--join-attribution", "--spans"],
+        text.as_bytes(),
+    );
     assert!(output.status.success());
     assert_eq!(output.stdout, b"3\t35\n36\t42\n");
 }
@@ -247,25 +235,14 @@ fn streaming_stops_on_callback_error() {
 
 #[test]
 fn late_utf8_errors_preserve_only_previously_streamed_output() {
-    use std::io::Write;
-    use std::process::{Command, Stdio};
-
     let mut input = vec![b'x'; 512 * 1024];
     input.extend_from_slice(b"\n\xff");
     for validate_first in [false, true] {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_ja-segmenter"));
-        command.args(["sentences", "--spans"]);
+        let mut args = vec!["sentences", "--spans", "--strict-utf8"];
         if validate_first {
-            command.arg("--validate-first");
+            args.push("--validate-first");
         }
-        let mut child = command
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
-        child.stdin.take().unwrap().write_all(&input).unwrap();
-        let result = child.wait_with_output().unwrap();
+        let result = run_bytes(&args, &input);
         assert_eq!(result.status.code(), Some(1));
         assert!(String::from_utf8_lossy(&result.stderr).contains("valid UTF-8"));
         let expected = if validate_first { "" } else { "0\t524288\n" };
@@ -291,9 +268,6 @@ fn latin_abbreviations_before_particles_and_commas() {
 
 #[test]
 fn threaded_cli_preserves_attribution_text_and_global_offsets() {
-    use std::io::Write;
-    use std::process::{Command, Stdio};
-
     let quote = "「行く」";
     let report = "\r\n　と答えた。";
     let half = 1024 * 1024;
@@ -306,28 +280,17 @@ fn threaded_cli_preserves_attribution_text_and_global_offsets() {
     text.push_str(&"b".repeat(half - report.len() - 1));
 
     let output = |threads, format: Option<&str>, validate_first, join| {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_ja-segmenter"));
-        command.args(["sentences", threads]);
+        let mut args = vec!["sentences", threads];
         if join {
-            command.arg("--join-attribution");
+            args.push("--join-attribution");
         }
         if validate_first {
-            command.arg("--validate-first");
+            args.push("--validate-first");
         }
         if let Some(format) = format {
-            command.arg(format);
+            args.push(format);
         }
-        let mut child = command
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()
-            .unwrap();
-        let mut stdin = child.stdin.take().unwrap();
-        let text = &text;
-        let result = std::thread::scope(|scope| {
-            scope.spawn(move || stdin.write_all(text.as_bytes()).unwrap());
-            child.wait_with_output().unwrap()
-        });
+        let result = run_bytes(&args, text.as_bytes());
         assert!(result.status.success());
         result.stdout
     };
@@ -367,27 +330,12 @@ fn paragraph_boundaries_follow_the_selected_layout() {
 
 #[test]
 fn sentence_options_and_modes_work_without_the_command_name() {
-    use std::io::Write;
-    use std::process::{Command, Stdio};
-
     for args in [
         &["sentences", "keep-quotes", "--spans"][..],
         &["--spans", "keep-quotes"],
         &["keep-quotes", "--spans"],
     ] {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_ja-segmenter"))
-            .args(args)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()
-            .unwrap();
-        child
-            .stdin
-            .take()
-            .unwrap()
-            .write_all("「甲。乙」。次".as_bytes())
-            .unwrap();
-        let output = child.wait_with_output().unwrap();
+        let output = run_bytes(args, "「甲。乙」。次".as_bytes());
         assert!(output.status.success());
         assert_eq!(output.stdout, b"0\t18\n18\t21\n");
     }
@@ -395,9 +343,6 @@ fn sentence_options_and_modes_work_without_the_command_name() {
 
 #[test]
 fn json_lines_round_trip_segment_text() {
-    use std::io::Write;
-    use std::process::{Command, Stdio};
-
     for (args, input, expected) in [
         (
             &["--threads", "2", "--jsonl", "--join-attribution"][..],
@@ -415,19 +360,7 @@ fn json_lines_round_trip_segment_text() {
             &["a\nb--jsonl", "c"],
         ),
     ] {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_ja-segmenter"))
-            .args(args)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()
-            .unwrap();
-        child
-            .stdin
-            .take()
-            .unwrap()
-            .write_all(input.as_bytes())
-            .unwrap();
-        let output = child.wait_with_output().unwrap();
+        let output = run_bytes(args, input.as_bytes());
         assert!(output.status.success());
         let stdout = String::from_utf8(output.stdout).unwrap();
         let records: Vec<String> = stdout
@@ -463,7 +396,8 @@ fn cli_help_and_argument_errors_use_separate_output_streams() {
         (&["--jsonl", "--spans"], "cannot be combined"),
         (&["delimiters"], "at least one delimiter"),
         (&["help", "other"], "unknown help topic"),
-        (&["--spans", "--spans"], "duplicate option"),
+        (&["--spans", "--spans"], "duplicate option --spans"),
+        (&["--jsonl", "--jsonl"], "duplicate option --jsonl"),
         (
             &["--line-buffered", "--validate-first"],
             "cannot be combined",
@@ -572,4 +506,221 @@ fn closed_json_output_pipe_exits_zero_with_empty_stderr() {
     let output = child.wait_with_output().unwrap();
     assert_eq!(output.status.code(), Some(0));
     assert!(output.stderr.is_empty());
+}
+
+fn run_bytes(args: &[&str], input: &[u8]) -> std::process::Output {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    let mut child = Command::new(env!("CARGO_BIN_EXE_ja-segmenter"))
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    std::thread::scope(|scope| {
+        scope.spawn(move || stdin.write_all(input).unwrap());
+        child.wait_with_output().unwrap()
+    })
+}
+
+#[test]
+fn recover_text_and_source_spans_after_malformed_input() {
+    let mut input = "�。\n".as_bytes().to_vec();
+    input.extend_from_slice(b"\xe3\x81");
+    input.extend_from_slice("。次。\n".as_bytes());
+    input.extend_from_slice(b"\xf0\x9f\x92");
+    for flags in [
+        &["--line-buffered", "--spans"][..],
+        &["--threads=2", "--spans"],
+    ] {
+        let out = run_bytes(flags, &input);
+        assert!(out.status.success());
+        assert_eq!(out.stdout, b"0\t6\n7\t12\n12\t18\n19\t22\n");
+        assert_eq!(
+            String::from_utf8(out.stderr)
+                .unwrap()
+                .lines()
+                .collect::<Vec<_>>(),
+            [
+                "ja-segmenter: malformed UTF-8 at input byte 7; replacing invalid sequences with U+FFFD"
+            ]
+        );
+    }
+    for (args, expected) in [
+        (&["--jsonl"][..], vec!["�。", "�。", "次。", "�"]),
+        (
+            &["paragraphs", "line", "--jsonl"],
+            vec!["�。", "�。次。", "�"],
+        ),
+        (
+            &["--jsonl", "delimiters", "。"],
+            vec!["�。", "�。", "次。", "�"],
+        ),
+    ] {
+        let out = run_bytes(args, &input);
+        assert!(out.status.success());
+        assert_eq!(
+            String::from_utf8(out.stdout)
+                .unwrap()
+                .lines()
+                .map(|s| serde_json::from_str::<String>(s).unwrap())
+                .collect::<Vec<_>>(),
+            expected
+        );
+    }
+    for args in [
+        &["--validate-first"][..],
+        &["paragraphs", "--strict-utf8"],
+        &["--strict-utf8", "delimiters", "。"],
+    ] {
+        let out = run_bytes(args, &input);
+        assert_eq!(out.status.code(), Some(1));
+        assert!(out.stdout.is_empty());
+        assert!(String::from_utf8(out.stderr).unwrap().contains("byte 7"));
+    }
+    assert!(run_bytes(&[], "�。".as_bytes()).stderr.is_empty());
+}
+
+#[test]
+fn repair_attribution_lookahead_and_preserve_following_offsets() {
+    let mut input = "「帰る」\nと言".as_bytes().to_vec();
+    input.push(0xff);
+    input.extend_from_slice("った。次。".as_bytes());
+    for flags in [
+        &["--line-buffered", "--join-attribution", "--spans"][..],
+        &["--join-attribution", "--threads=2", "--spans"],
+    ] {
+        let out = run_bytes(flags, &input);
+        assert!(out.status.success());
+        assert_eq!(
+            out.stdout,
+            format!(
+                "0\t{}\n{}\t{}\n",
+                input.len() - 6,
+                input.len() - 6,
+                input.len()
+            )
+            .as_bytes()
+        );
+    }
+}
+
+#[test]
+fn utf8_across_stream_batch_target() {
+    let mut bytes = vec![b'x'; 512 * 1024 - 1];
+    bytes.extend_from_slice("日。\n次。".as_bytes());
+    let end = bytes.len();
+    let out = run_bytes(&["--spans"], &bytes);
+    assert!(out.status.success() && out.stderr.is_empty());
+    assert_eq!(
+        out.stdout,
+        format!("0\t{}\n{}\t{end}\n", end - 7, end - 6).as_bytes()
+    );
+}
+
+#[test]
+fn help_precedes_sentence_option_validation_and_remains_a_literal_delimiter() {
+    let help = run_bytes(&["sentences", "--threads", "--help"], b"");
+    assert!(help.status.success() && help.stderr.is_empty());
+    assert!(help.stdout.starts_with(b"Usage:"));
+    let literal = run_bytes(&["delimiters", "--help"], b"x--helpy");
+    assert!(literal.status.success() && literal.stderr.is_empty());
+    assert_eq!(literal.stdout, b"x--help\ny\n");
+}
+
+#[test]
+fn malformed_quoted_line_is_reported_while_stdin_remains_open() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::process::{Command, Stdio};
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    for strict in [true, false] {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_ja-segmenter"));
+        cmd.args(["--line-buffered", "--join-attribution"]);
+        if strict {
+            cmd.arg("--strict-utf8");
+        }
+        let mut child = cmd
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut input = child.stdin.take().unwrap();
+        let mut stderr = BufReader::new(child.stderr.take().unwrap());
+        let (send, recv) = mpsc::channel();
+        let reader = std::thread::spawn(move || {
+            let mut line = String::new();
+            stderr.read_line(&mut line).unwrap();
+            let _ = send.send(line);
+            stderr.lines().collect::<Result<Vec<_>, _>>().unwrap()
+        });
+        input.write_all("先。\n「".as_bytes()).unwrap();
+        input.write_all(b"\xff").unwrap();
+        input.write_all("」\n".as_bytes()).unwrap();
+        let diagnostic = recv.recv_timeout(Duration::from_secs(5));
+        if !strict && diagnostic.is_ok() {
+            input.write_all("と言った。".as_bytes()).unwrap();
+        }
+        drop(input);
+        let output = child.wait_with_output().unwrap();
+        let extra = reader.join().unwrap();
+        assert!(
+            diagnostic
+                .expect("diagnostic before next line or EOF")
+                .contains("byte 10")
+        );
+        assert!(extra.is_empty());
+        if strict {
+            assert_eq!(output.status.code(), Some(1));
+            assert_eq!(output.stdout, "先。\n".as_bytes());
+        } else {
+            assert!(output.status.success());
+            assert_eq!(output.stdout, "先。\n「�」\nと言った。\n".as_bytes());
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn io_errors_identify_the_failed_stream() {
+    use std::fs::File;
+    use std::process::{Command, Stdio};
+    for args in [&[][..], &["--validate-first"], &["paragraphs"]] {
+        let output = Command::new(env!("CARGO_BIN_EXE_ja-segmenter"))
+            .args(args)
+            .stdin(File::open(".").unwrap())
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1));
+        assert!(output.stderr.starts_with(b"ja-segmenter: reading stdin: "));
+    }
+    let output = Command::new(env!("CARGO_BIN_EXE_ja-segmenter"))
+        .arg("--help")
+        .stdout(File::options().write(true).open("/dev/full").unwrap())
+        .stderr(Stdio::piped())
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stderr.starts_with(b"ja-segmenter: writing stdout: "));
+}
+
+#[test]
+fn quotation_lookahead_reports_the_earliest_error_in_the_batch() {
+    let mut input = vec![b'x'; 512 * 1024 - 9];
+    input[12] = 0xff;
+    input.extend_from_slice("\n「".as_bytes());
+    input.push(0xff);
+    input.extend_from_slice("」\n".as_bytes());
+    let out = run_bytes(&["--strict-utf8", "--join-attribution"], &input);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(out.stdout.is_empty());
+    assert!(
+        String::from_utf8(out.stderr)
+            .unwrap()
+            .ends_with("at byte 12\n")
+    );
 }

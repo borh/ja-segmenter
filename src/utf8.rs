@@ -147,4 +147,5 @@ pub(super) fn from_utf8(bytes: &[u8]) -> Result<&str, Utf8Error> {
 }
 
 #[cfg(test)]
+#[path = "utf8/tests.rs"]
 mod tests;

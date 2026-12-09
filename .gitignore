@@ -12,3 +12,6 @@
 !/scripts/segmenter-benchmark-requirements.txt
 /examples/*
 !/examples/benchmark_spans.rs
+!/scripts/benchmark_policies.py
+!/scripts/test_benchmark_policies.py
+!/scripts/refresh_benchmarks.py
