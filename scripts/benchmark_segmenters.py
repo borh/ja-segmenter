@@ -4,7 +4,7 @@ From the repository root, build the Rust worker and run the four library modes:
     cargo build --locked --release --example benchmark_spans
     python3 scripts/benchmark_segmenters.py CORPUS --systems rust-split-quotes rust-keep-quotes rust-split-quotes+join rust-keep-quotes+join
 
-External adapters require the packages for the selected systems. Use --help for options.
+Install the optional dependencies for the external systems you select.
 """
 
 import argparse

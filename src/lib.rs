@@ -5,6 +5,9 @@ mod candidates;
 #[cfg(target_arch = "aarch64")]
 mod neon;
 
+mod stream;
+use stream::{ends_in_short_quote, reporting_onset, starts_reporting_line};
+
 use aho_corasick::{AhoCorasick, MatchKind};
 use memchr::memchr_iter;
 
@@ -18,7 +21,6 @@ pub enum QuotePolicy {
     Split,
 }
 
-// Store disjoint spans, merging nested pairs when the outer pair closes.
 fn quoted_spans(line: &str, spans: &mut Vec<(usize, usize)>, stack: &mut Vec<(usize, char)>) {
     stack.clear();
     spans.clear();
@@ -87,7 +89,7 @@ fn abbreviation_before(prefix: &[u8], next: char) -> bool {
     }
 }
 
-/// Calls emit for each sentence using the same punctuation rules inside and outside corner quotes.
+/// Applies the same punctuation rules inside and outside corner quotes.
 pub fn sentences<'a>(text: &'a str, emit: impl FnMut(&'a str)) {
     SentenceRules::default().split(text, emit);
 }
@@ -97,8 +99,7 @@ impl SentenceRules<'_> {
         self.split_with_quotes(text, QuotePolicy::default(), emit)
     }
 
-    /// Applies the selected quotation policy and joins a following reporting onset across one newline.
-    /// Emitted slices retain the original bytes, including whitespace inside a joined sentence.
+    /// Joins a short quotation to a reporting clause on the next line, preserving intervening whitespace.
     pub fn split_with_attribution<'a>(
         &self,
         text: &'a str,
@@ -169,7 +170,7 @@ impl SentenceRules<'_> {
                     '(' | '（' | '【' | '［' | '〔' | '〈' | '《' => {
                         depth = depth.saturating_sub(1)
                     }
-                    c if self.ending(c) => {
+                    c if i + c.len_utf8() < line.len() && self.ending(c) => {
                         let at = base + i;
                         let suppressed = self.ending(next)
                             || matches!(
@@ -272,6 +273,21 @@ fn push_distance(bytes: &mut Vec<u8>, mut distance: usize) {
     }
 }
 
+#[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
+const fn candidate_lead_table<const N: usize>() -> [u8; N] {
+    let leads = [b'!', b'?', b'.', b'(', b')', 0xe2, 0xef];
+    let mut table = [0xff; N];
+    let mut i = 0;
+    while i < leads.len() {
+        let byte = leads[i];
+        let slot = byte as usize & (N - 1);
+        assert!(table[slot] == 0xff);
+        table[slot] = byte;
+        i += 1;
+    }
+    table
+}
+
 #[inline]
 fn reverse_chars(line: &str, mut next: char, mut visit: impl FnMut(usize, char, char)) {
     for (i, c) in line.char_indices().rev() {
@@ -280,13 +296,21 @@ fn reverse_chars(line: &str, mut next: char, mut visit: impl FnMut(usize, char, 
     }
 }
 
-/// Partitions an input for independent sentence scans under any quotation policy,
-/// including attribution. Concatenating the emitted segments in chunk order
-/// reproduces a single scan. A long line or reporting sequence can exceed the
-/// requested chunk size. Each returned slice borrows the original input.
+/// Scanning these chunks in order gives the same sentences as scanning the whole input,
+/// including with attribution joining. A line or reporting sequence can exceed `target_bytes`.
 pub fn sentence_chunks(
+    text: &str,
+    target_bytes: std::num::NonZeroUsize,
+) -> impl Iterator<Item = &str> {
+    sentence_chunks_with_attribution(text, target_bytes, true)
+}
+
+/// With attribution disabled, any physical newline can separate two chunks.
+/// Enable attribution if the chunks will be scanned with `split_with_attribution`.
+pub fn sentence_chunks_with_attribution(
     mut text: &str,
     target_bytes: std::num::NonZeroUsize,
+    join_attribution: bool,
 ) -> impl Iterator<Item = &str> {
     std::iter::from_fn(move || {
         if text.is_empty() {
@@ -295,11 +319,7 @@ pub fn sentence_chunks(
         let target = target_bytes.get().min(text.len());
         let end = memchr_iter(b'\n', &text.as_bytes()[target..])
             .map(|offset| target + offset)
-            .find(|&i| {
-                let next =
-                    text[i + 1..].trim_start_matches(|c: char| c != '\n' && c.is_whitespace());
-                !reporting_onset(next)
-            })
+            .find(|&i| !join_attribution || !starts_reporting_line(&text[i + 1..]))
             .unwrap_or(text.len());
         // Keep the newline on the right. Only byte zero of the original input
         // receives the special leading-punctuation rule.
@@ -309,36 +329,28 @@ pub fn sentence_chunks(
     })
 }
 
-fn ends_in_short_quote(text: &str) -> bool {
-    let mut chars = text.chars().rev();
-    let opener = match chars.next() {
-        Some('」') => '「',
-        Some('』') => '『',
-        _ => return false,
-    };
-    for (length, ch) in chars.take(141).enumerate() {
-        if ch == opener {
-            return length > 0;
-        }
-        if matches!(ch, '「' | '」' | '『' | '』' | '\n') {
-            return false;
-        }
-    }
-    false
-}
-
-fn reporting_onset(text: &str) -> bool {
-    const EXCEPTIONS: [&str; 7] = [
-        "ところが",
-        "とても",
-        "とつぜん",
-        "とにかく",
-        "とりあえず",
-        "とくに",
-        "ときどき",
-    ];
-    (text.starts_with('と') || text.starts_with("って"))
-        && !EXCEPTIONS.iter().any(|prefix| text.starts_with(prefix))
+/// Passes consecutive UTF-8 chunks to `consume`. Together they reproduce the input.
+/// Scan each chunk with the same attribution setting. A line or joined quotation can
+/// exceed `target_bytes`. On error, earlier chunks may already have reached `consume`.
+pub fn read_sentence_chunks(
+    input: impl std::io::BufRead,
+    target_bytes: std::num::NonZeroUsize,
+    join_attribution: bool,
+    mut consume: impl FnMut(&str) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    stream::read_chunks(
+        input,
+        target_bytes,
+        join_attribution,
+        std::convert::identity,
+        |_| {
+            Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "stream did not contain valid UTF-8",
+            ))
+        },
+        |_, text, _| consume(text),
+    )
 }
 
 fn emit_trimmed<'a>(s: &'a str, emit: &mut impl FnMut(&'a str)) {
@@ -353,7 +365,6 @@ pub fn paragraphs<'a>(text: &'a str, emit: impl FnMut(&'a str)) {
     ParagraphMode::BlankLine.split(text, emit);
 }
 
-/// Physical layout convention used to identify paragraphs.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ParagraphMode {
     /// A whitespace-only line separates paragraphs.
@@ -390,10 +401,11 @@ impl ParagraphMode {
     }
 }
 
-/// Reusable literal boundaries. Match the earliest delimiter, selecting the longest match at that position.
+/// Matches the earliest literal delimiter. At the same position, the longest match wins.
 pub struct Delimiters(AhoCorasick);
 
 impl Delimiters {
+    /// Requires at least one delimiter. Each delimiter must be nonempty.
     pub fn new(patterns: &[impl AsRef<str>]) -> Result<Self, Box<dyn std::error::Error>> {
         if patterns.is_empty() || patterns.iter().any(|s| s.as_ref().is_empty()) {
             return Err("supply at least one delimiter, each nonempty".into());
@@ -404,7 +416,7 @@ impl Delimiters {
         Ok(Self(matcher))
     }
 
-    /// Retains each delimiter at the end of the preceding text.
+    /// Splits after each match and trims surrounding whitespace from each segment.
     pub fn split<'a>(&self, text: &'a str, mut emit: impl FnMut(&'a str)) {
         let mut start = 0;
         for m in self.0.find_iter(text) {

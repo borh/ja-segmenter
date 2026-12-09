@@ -1,4 +1,4 @@
-"""Load one Python adapter and process a JSON array of documents in a fresh interpreter."""
+"""Read a JSON array of documents from stdin and benchmark one Python segmenter."""
 
 import json
 import platform
