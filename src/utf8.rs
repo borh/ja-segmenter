@@ -125,8 +125,6 @@ pub(super) fn from_utf8(bytes: &[u8]) -> Result<&str, Utf8Error> {
     if bytes.len() < 256 * 1024 {
         return basic::from_utf8(bytes);
     }
-    // Long runs of ASCII favor simdutf8. Sample both ends and the middle
-    // because streamed batches often start at the same column of a record.
     let ascii_run = |sample: &[u8]| {
         sample
             .as_chunks::<64>()

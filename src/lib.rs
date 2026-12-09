@@ -33,7 +33,6 @@ pub enum QuotePolicy {
     Split,
 }
 
-// Store disjoint spans, merging nested pairs when the outer pair closes.
 fn quoted_spans(line: &str, spans: &mut Vec<(usize, usize)>, stack: &mut Vec<(usize, char)>) {
     stack.clear();
     spans.clear();
@@ -102,7 +101,7 @@ fn abbreviation_before(prefix: &[u8], next: char) -> bool {
     }
 }
 
-/// Calls emit for each sentence using the same punctuation rules inside and outside corner quotes.
+/// Applies the same punctuation rules inside and outside corner quotes.
 pub fn sentences<'a>(text: &'a str, emit: impl FnMut(&'a str)) {
     SentenceRules::default().split(text, emit);
 }
@@ -112,8 +111,7 @@ impl SentenceRules<'_> {
         self.split_with_quotes(text, QuotePolicy::default(), emit)
     }
 
-    /// Applies the selected quotation policy and joins a following reporting onset across one newline.
-    /// Emitted slices retain the original bytes, including whitespace inside a joined sentence.
+    /// Joins a short quotation to a reporting clause on the next line, preserving intervening whitespace.
     pub fn split_with_attribution<'a>(
         &self,
         text: &'a str,
@@ -310,10 +308,8 @@ fn reverse_chars(line: &str, mut next: char, mut visit: impl FnMut(usize, char, 
     }
 }
 
-/// Partitions an input for independent sentence scans under any quotation policy,
-/// including attribution. Concatenating the emitted segments in chunk order
-/// reproduces a single scan. A long line or reporting sequence can exceed the
-/// requested chunk size. Each returned slice borrows the original input.
+/// Scanning these chunks in order gives the same sentences as scanning the whole input,
+/// including with attribution joining. A line or reporting sequence can exceed `target_bytes`.
 pub fn sentence_chunks(
     text: &str,
     target_bytes: std::num::NonZeroUsize,
@@ -349,8 +345,8 @@ fn starts_reporting_line(line: &str) -> bool {
     reporting_onset(line.trim_start_matches(|c: char| c != '\n' && c.is_whitespace()))
 }
 
-/// Chunks concatenate to the original input and can be segmented independently
-/// with the same attribution setting. A long line or joined attribution can
+/// Passes consecutive UTF-8 chunks to `consume`. Together they reproduce the input.
+/// Scan each chunk with the same attribution setting. A line or joined quotation can
 /// exceed `target_bytes`. On error, earlier chunks may already have reached `consume`.
 pub fn read_sentence_chunks(
     mut input: impl std::io::BufRead,
@@ -456,7 +452,6 @@ pub fn paragraphs<'a>(text: &'a str, emit: impl FnMut(&'a str)) {
     ParagraphMode::BlankLine.split(text, emit);
 }
 
-/// Physical layout convention used to identify paragraphs.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ParagraphMode {
     /// A whitespace-only line separates paragraphs.
@@ -493,10 +488,11 @@ impl ParagraphMode {
     }
 }
 
-/// Reusable literal boundaries. Match the earliest delimiter, selecting the longest match at that position.
+/// Matches the earliest literal delimiter. At the same position, the longest match wins.
 pub struct Delimiters(AhoCorasick);
 
 impl Delimiters {
+    /// Requires at least one delimiter. Each delimiter must be nonempty.
     pub fn new(patterns: &[impl AsRef<str>]) -> Result<Self, Box<dyn std::error::Error>> {
         if patterns.is_empty() || patterns.iter().any(|s| s.as_ref().is_empty()) {
             return Err("supply at least one delimiter, each nonempty".into());
@@ -507,7 +503,7 @@ impl Delimiters {
         Ok(Self(matcher))
     }
 
-    /// Retains each delimiter at the end of the preceding text.
+    /// Splits after each match and trims surrounding whitespace from each segment.
     pub fn split<'a>(&self, text: &'a str, mut emit: impl FnMut(&'a str)) {
         let mut start = 0;
         for m in self.0.find_iter(text) {

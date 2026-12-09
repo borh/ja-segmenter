@@ -3,7 +3,6 @@ use std::arch::aarch64::*;
 
 #[target_feature(enable = "neon")]
 pub(super) unsafe fn reverse_neon(line: &str, mut visit: impl FnMut(usize, char, char)) {
-    // These lead bytes have distinct low five bits. FF is absent from valid UTF-8.
     const LEADS: [u8; 32] = super::candidate_lead_table();
     assert!(line.len() >= 18);
     let leads = unsafe { vld1q_u8_x2(LEADS.as_ptr()) };
@@ -68,7 +67,6 @@ pub(super) unsafe fn reverse_neon(line: &str, mut visit: impl FnMut(usize, char,
                 mask &= !nibbles(other_ef);
             }
             if mask.count_ones() > 4 * 4 {
-                // Decode a dense run directly, then resume looking for sparse candidates.
                 let lo = line.ceil_char_boundary(end.saturating_sub(256));
                 let hi = line.ceil_char_boundary(end);
                 let next = line[hi..].chars().next().unwrap_or('\n');

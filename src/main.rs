@@ -21,21 +21,24 @@ const SENTENCES: &str = "Sentences (default)
   --join-attribution Join a short quote to a reporting clause on the next line.
   --spans            Write tab-separated start and exclusive end byte offsets.
   --jsonl            Write one JSON string per sentence. Incompatible with --spans.
-  --threads N        Use up to N workers, preserving order (default 1). Also accepts --threads=N.
-  --line-buffered    Flush after each physical line, or after a joined attribution.
-  --validate-first   Check the entire input for valid UTF-8 before writing.
+  --threads N        Use up to N workers (default 1). Output stays in input order.
+                     Also accepts --threads=N.
+  --line-buffered    Flush each completed line. Joining a quotation can delay output
+                     until the following line or EOF.
+  --validate-first   Check all input for valid UTF-8 before writing. Incompatible
+                     with --line-buffered.
                      By default, a late input error can leave earlier batches on stdout.";
 
 const PARAGRAPHS: &str = "Paragraphs
   blank-line   Separate paragraphs at whitespace-only lines (default).
   line         Treat each nonblank line as one paragraph.
-  indented     Start a paragraph after a blank line or at an ideographic space (U+3000).
+  indented     Start a paragraph after a blank line or on a line beginning with U+3000.
   --jsonl      Write one JSON string per paragraph.";
 
 const DELIMITERS: &str = "Delimiters
   Supply one or more nonempty literal strings, including any leading hyphens.
   Put --jsonl before delimiters to write one JSON string per segment.
-  Keep each delimiter with the preceding text. The longest match at a position wins.";
+  Split after each match. At the same position, use the longest delimiter.";
 
 enum CliError {
     Usage(String),

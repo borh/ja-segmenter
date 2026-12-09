@@ -1,4 +1,4 @@
-// Input and output use UTF-16 offsets inside this worker, as exposed by both Node APIs.
+// Output spans use UTF-16 code units.
 const fs = require("node:fs");
 const name = process.argv[2];
 const documents = JSON.parse(fs.readFileSync(0, "utf8"));

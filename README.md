@@ -1,37 +1,33 @@
 # ja-segmenter
 
-A Rust library and CLI for Japanese text segmentation, with configurable sentence-boundary rules for quoted speech.
-
-The sentence scanner uses NEON intrinsics on AArch64 (including Apple silicon) and AVX2 or AVX-512BW/VBMI on supported x86-64 CPUs. Short lines and custom sentence endings use the portable scalar scanner.
+An experimental Rust library and CLI for splitting Japanese text into sentences, paragraphs, or segments ending at literal delimiters.
 
 ## Usage
 
-**Run with Nix** from the repository root.
+Run with Nix from the repository root.
 
 ```sh
 nix run . -- --help
 echo '彼は「待て！戻れ」と言う。次へ。' | nix run . -- sentences keep-quotes
 ```
 
-**Build and run with Cargo** from the repository root.
+Alternatively, build and run with Cargo.
 
 ```sh
 cargo build --release --locked
 echo '彼は「待て！戻れ」と言う。次へ。' | ./target/release/ja-segmenter sentences keep-quotes
 ```
 
-With no mode argument, the CLI and Rust API use `split-quotes`. For example, `「待て。戻れ」` yields two segments, `「待て。` and `戻れ」`. Choose `keep-quotes` when the whole quotation belongs to the surrounding sentence.
-
-Both examples above select `keep-quotes` and print two sentences.
+With `keep-quotes`, punctuation inside a matched quotation on the same line stays with the surrounding sentence. Both commands print the following sentences.
 
 ```text
 彼は「待て！戻れ」と言う。
 次へ。
 ```
 
-You can omit `sentences` when passing sentence options, for example `ja-segmenter --spans < input.txt`. Use `ja-segmenter help paragraphs` or `ja-segmenter help delimiters` for the other commands. Every argument after `delimiters` is a literal delimiter.
+The default policy, `split-quotes`, splits `「待て。戻れ」` into `「待て。` and `戻れ」`. You can omit the `sentences` command name, as in `ja-segmenter --spans < input.txt`. Use `ja-segmenter help COMMAND` for command-specific options.
 
-In this example, `「帰る」` is on one line and `と言った。` (“said”) begins the next. Add `--join-attribution` to either quotation policy to keep a short quotation with a likely reporting clause on the next line. Add `--spans` to see where each sentence starts and ends in the original text.
+With either quotation policy, `--join-attribution` keeps a short quotation with a likely reporting clause on the next line. Here `--spans` shows that the first sentence includes the newline before `と言った。` (“said”).
 
 ```sh
 printf '「帰る」\nと言った。次へ。' | nix run . -- sentences --join-attribution --spans
@@ -42,17 +38,17 @@ printf '「帰る」\nと言った。次へ。' | nix run . -- sentences --join-
 28	37
 ```
 
-Each pair of numbers is a UTF-8 byte range with an exclusive end. The first sentence includes the newline. The second sentence, `次へ。`, starts at byte 28.
+Each row gives the start and exclusive end of a sentence in UTF-8 bytes.
 
-For shell pipelines, `--jsonl` writes one JSON string per segment, with embedded newlines escaped. It works with all three commands. Place it before `delimiters`, as in `ja-segmenter --jsonl delimiters '。'`. For sentences, choose either `--jsonl` for text or `--spans` for byte ranges. Both `--threads 4` and `--threads=4` preserve input order.
+All three commands accept `--jsonl` to write one JSON string per segment, with embedded newlines escaped. Use `ja-segmenter --jsonl delimiters '。'` because every argument after `delimiters` is literal. For sentence output, `--jsonl` and `--spans` are mutually exclusive.
 
 Exit status is 0 on success (including when a downstream reader closes the pipe), 1 for input or I/O errors, and 2 for invalid arguments. Diagnostics go to stderr.
 
-The sentence command reads files and pipes in batches. A batch can grow to fit a physical line or a quotation with its reporting clauses. If the input contains invalid UTF-8, the command exits with an error. Earlier batches may already be on stdout. Use `--validate-first` to check the entire input before writing.
+The sentence command reads stdin in batches and preserves input order with multiple workers (`--threads 4` or `--threads=4`). A batch can grow to fit a physical line or a quotation with its reporting clauses. If the input contains invalid UTF-8, the command exits with an error. Earlier batches may already be on stdout. Use `--validate-first` to check the entire input before writing.
 
-For live input, use `--line-buffered` to flush each completed line while stdin stays open. With `--join-attribution`, a short quotation at the end of a line can delay output until its reporting clause ends or stdin closes.
+For live input, use `--line-buffered` to flush each completed line while stdin stays open. Choose either `--line-buffered` or `--validate-first`. With `--join-attribution`, a short quotation at the end of a line can delay output until its reporting clause ends or stdin closes.
 
-Choose the paragraph mode that matches the source layout. Plain text output separates paragraphs with a blank line.
+In plain text output, a blank line separates paragraphs.
 
 | Command | Paragraph boundary |
 |---|---|
@@ -60,9 +56,7 @@ Choose the paragraph mode that matches the source layout. Plain text output sepa
 | `paragraphs line` | Each nonblank line forms one paragraph, even when it contains several sentences. |
 | `paragraphs indented` | A line beginning with an ideographic space (`U+3000`) starts a paragraph. Blank lines also separate paragraphs. Unindented continuation lines stay with the preceding text. |
 
-The Rust API exposes the same conventions through `ParagraphMode::split`. Each paragraph is a source slice with surrounding whitespace trimmed, including the opening indent. The CLI also supports splitting after literal delimiters.
-
-In Rust, the callback receives slices of the input.
+In Rust, callbacks receive slices of the original text. `ParagraphMode::split` uses the modes above and trims surrounding whitespace, including the opening indent.
 
 ```rust
 use ja_segmenter::{QuotePolicy, SentenceRules};
@@ -74,7 +68,7 @@ assert_eq!(parts, ["「待て！戻れ」と言う。", "次へ。"]);
 
 ### Profile-guided CLI build
 
-Train the release binary on UTF-8 text representative of the files you process. On a Ryzen 9 7950X3D, median bulk CLI time with profile-guided optimization (PGO) ranged from 16% shorter to 1% longer than the standard release build, depending on the corpus and quote policy. By default the build exercises both quote policies with and without attribution joining.
+Use UTF-8 text typical of your workload as `training.txt`.
 
 ```sh
 nix develop .#pgo -c python3 scripts/build_pgo.py training.txt
@@ -83,9 +77,7 @@ nix develop .#pgo -c python3 scripts/build_pgo.py training.txt
 
 To train for a specific command, append its arguments after the filename, for example `training.txt sentences --join-attribution --spans`. For a Rust application that embeds the library, profile and rebuild the application with its own workload. [Rust profile-guided optimization guide](https://doc.rust-lang.org/rustc/profile-guided-optimization.html)
 
-## Status
-
-**v0.1** (experimental)
+Compared with a standard release build, median CLI runtime with PGO ranged from 16% shorter to 1% longer on a Ryzen 9 7950X3D (Zen 4) across corpora and quote policies, and 6–20% shorter on an M4 Pro across five single-threaded streaming workloads.
 
 ## Datasets
 
@@ -98,11 +90,11 @@ To train for a specific command, append its arguments after the filename, for ex
 
 ## Japanese sentence segmentation benchmark
 
-The benchmark scores internal sentence boundaries in 77 development reviews from [Quasi Japanese Reviews](https://github.com/megagonlabs/quasi_japanese_reviews/tree/2a69131592b85d30b33ebb99860b101e9f3c8d27) and 66 diagnostic passages from [ja-senter-benchmark](https://github.com/hkiyomaru/ja-senter-benchmark/tree/f4cb5a54f7427c765fa156291eec36e3bdbcd017). Each review input joins the original utterances without adding punctuation or spaces. The score measures how well each segmenter recovers the breaks between utterances. Micro-F1 covers only documents whose predicted spans align with the input. A dash in the throughput column indicates that at least one document failed to align.
+The benchmark scores internal sentence boundaries in 77 development reviews from [Quasi Japanese Reviews](https://github.com/megagonlabs/quasi_japanese_reviews/tree/2a69131592b85d30b33ebb99860b101e9f3c8d27) and 66 diagnostic passages from [ja-senter-benchmark](https://github.com/hkiyomaru/ja-senter-benchmark/tree/f4cb5a54f7427c765fa156291eec36e3bdbcd017). Each review input joins the original utterances without adding punctuation or spaces. Micro-F1 covers only documents whose predicted spans align with the input. A dash in the throughput column indicates that at least one document failed to align.
 
 In the Rust rows, `+join` enables `--join-attribution`. Throughput measures warm, single-document segmentation on one hardware thread on a Ryzen 9 7950X3D (CCD0/3D V-Cache chiplet). [Benchmark script](scripts/benchmark_segmenters.py) · [Dependency versions](scripts/segmenter-benchmark-requirements.txt)
 
-Pass `--memory` to either benchmark script on Linux with GNU time installed. Peak RSS is the median of three fresh processes per configuration, measured separately from throughput. The library figures include the benchmark worker, language runtime, and any loaded model.
+On Linux with GNU time, pass `--memory` to `benchmark_segmenters.py` or `benchmark_cli.py`. Peak RSS is the median of three fresh processes per configuration, measured separately from throughput. The library figures include the benchmark worker, language runtime, and any loaded model.
 
 | Configuration | Version measured | Reviews F1 (aligned) | MB/s | Peak RSS (MiB) | Diagnostics F1 (aligned) | MB/s | Peak RSS (MiB) |
 |---|---|---:|---:|---:|---:|---:|---:|
@@ -127,7 +119,7 @@ Pass `--memory` to either benchmark script on Linux with GNU time installed. Pea
 
 ## CLI performance
 
-Elapsed time includes process startup, segmentation and text output, with memory-backed stdin and stdout on the same hardware. Bulk throughput uses 256 corpus copies per invocation. [CLI benchmark script](scripts/benchmark_cli.py)
+Elapsed time includes process startup, segmentation and text output, with memory-backed stdin and stdout on a Ryzen 9 7950X3D. The figures below used whole-input validation (`sentences --validate-first`). Bulk throughput uses 256 corpus copies per invocation. [CLI benchmark script](scripts/benchmark_cli.py)
 
 | Sentence mode (one copy) | Reviews (ms) | Peak RSS (MiB) | Diagnostics (ms) | Peak RSS (MiB) |
 |---|---:|---:|---:|---:|
@@ -143,9 +135,19 @@ Elapsed time includes process startup, segmentation and text output, with memory
 | `keep-quotes` | 1,091 | 18.9 | 808 | 7.8 |
 | `keep-quotes+join` | 904 | 18.8 | 746 | 7.9 |
 
+### Comparing UTF-8 validators
+
+Use Python 3.11 or later and the Quasi Japanese Reviews revision listed under Datasets. Build both binaries with the same release settings. For PGO comparisons, train both on the same input.
+
+```sh
+python3 scripts/benchmark_cli_utf8.py /path/to/quasi_japanese_reviews ./baseline ./candidate > timings.json
+```
+
+The script compares end-to-end throughput on files of roughly 128 MiB of reviews, mixed Japanese and English, and ASCII-heavy text. It checks output hashes before timing, alternates the binaries across 16 pairs, and saves elapsed times for each pair. The default worker counts are 1 and 14. Set `--threads` to select others.
+
 ## Peak memory
 
-The published CLI measurements used whole-input validation, available with `sentences --validate-first`. The paragraph and delimiter commands validate the whole input.
+The file and pipe measurements below also used whole-input validation. The paragraph and delimiter commands always validate the whole input before writing.
 
 ### File and pipe input
 
@@ -158,7 +160,7 @@ The single-threaded benchmark uses `split-quotes` on repeated one-sentence lines
 | 64 | file | 12.44 | 830 | 66.3 |
 | 64 | pipe | 16.87 | 793 | 66.1 |
 
-To measure your own input with GNU time:
+Measure peak RSS for your own input with GNU time.
 
 ```sh
 env time -f 'peak RSS: %M KiB' target/release/ja-segmenter sentences keep-quotes < input.txt > /dev/null

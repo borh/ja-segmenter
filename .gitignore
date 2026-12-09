@@ -7,6 +7,7 @@
 !/scripts/benchmark_python_worker.py
 !/scripts/benchmark_cli.py
 !/scripts/benchmark_cli_input.py
+!/scripts/benchmark_cli_utf8.py
 !/scripts/benchmark_node.cjs
 !/scripts/segmenter-benchmark-requirements.txt
 /examples/*

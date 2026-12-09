@@ -15,7 +15,6 @@ pub(super) unsafe fn reverse_avx2(
     if vbmi && unsafe { try_visit_vbmi_block(line, end - tail, end, &mut visit) } {
         end -= tail;
     } else {
-        // Peel complete characters when the masked suffix was unavailable or too dense.
         let mut next = '\n';
         for (i, c) in line.char_indices().rev() {
             visit(i, c, next);
@@ -70,7 +69,6 @@ pub(super) unsafe fn reverse_avx2(
         let single = _mm256_cmpeq_epi8(a, _mm256_shuffle_epi8(marks, indices));
         let candidates = or(or(single, japanese), eq(a, b'?'));
         let mut mask = _mm256_movemask_epi8(candidates) as u32;
-        // For dense blocks, prune punctuation runs with VBMI if available.
         if mask.count_ones() > 8 {
             let lo = end.saturating_sub(64);
             if try_dense_vbmi {
@@ -78,8 +76,6 @@ pub(super) unsafe fn reverse_avx2(
                     end = lo;
                     continue;
                 }
-                // Brackets still require individual visits. Amortize scalar
-                // decoding across larger blocks for the rest of this line.
                 try_dense_vbmi = false;
             }
             let lo = line.ceil_char_boundary(end.saturating_sub(if vbmi { 512 } else { 256 }));
@@ -104,7 +100,7 @@ pub(super) unsafe fn reverse_avx2(
     super::reverse_chars(prefix, rest.chars().next().unwrap_or('\n'), visit);
 }
 
-// Returns false before visiting any position if too many candidates survive.
+// A false return leaves the whole block for the caller to scan.
 #[target_feature(enable = "avx512vbmi,avx512bw")]
 unsafe fn try_visit_vbmi_block(
     line: &str,
@@ -123,8 +119,7 @@ unsafe fn try_visit_vbmi_block(
     let bytes = unsafe { _mm512_maskz_loadu_epi8(valid, block.as_ptr().cast()) };
     let single = _mm512_cmpeq_epi8_mask(bytes, _mm512_permutexvar_epi8(bytes, lut));
     let e3 = _mm512_cmpeq_epi8_mask(bytes, _mm512_set1_epi8(0xe3u8 as i8));
-    // Check E3 80 against the available lookahead. Keep a lead byte at the
-    // block edge when the following block contains the decisive byte.
+    // A lead byte at the edge remains a candidate if its continuation is outside this block.
     let not80 = _mm512_mask_cmpneq_epi8_mask(valid, bytes, _mm512_set1_epi8(0x80u8 as i8));
     let low = _mm512_mask_cmplt_epi8_mask(valid, bytes, _mm512_set1_epi8(0x82u8 as i8));
     let mut mask = single | (e3 & !((not80 >> 1) | (low >> 2)));

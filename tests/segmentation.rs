@@ -22,7 +22,7 @@ fn paragraphs_preserve_internal_crlf() {
 }
 
 #[test]
-fn overlapping_literals() {
+fn overlapping_delimiters_match_the_longest_literal() {
     let mut parts = Vec::new();
     Delimiters::new(&["。", "。終"])
         .unwrap()
@@ -32,7 +32,7 @@ fn overlapping_literals() {
 }
 
 #[test]
-fn sentence_rule_data() {
+fn custom_endings_split_sentences_and_continuations_suppress_a_cut() {
     let rules = ja_segmenter::SentenceRules {
         additional_endings: "♪",
         continuations: "草",
@@ -550,7 +550,7 @@ fn line_buffered_output_arrives_while_stdin_is_open() {
 
 #[cfg(unix)]
 #[test]
-fn json_output_to_a_closed_pipe_exits_quietly() {
+fn closed_json_output_pipe_exits_zero_with_empty_stderr() {
     use std::io::{Write, pipe};
     use std::process::{Command, Stdio};
 
