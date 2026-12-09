@@ -1,5 +1,7 @@
 use hegel::{TestCase, generators as gs};
-use ja_segmenter::{QuotePolicy, SentenceRules, read_sentence_chunks, sentence_chunks};
+use ja_segmenter::{
+    QuotePolicy, SentenceRules, read_sentence_chunks, sentence_chunks_with_attribution,
+};
 use std::{num::NonZeroUsize, ops::Range};
 
 fn document(tc: &TestCase) -> String {
@@ -107,13 +109,14 @@ fn independent_chunks_emit_whole_document_ranges(tc: TestCase) {
             .min_value(1)
             .max_value(text.len() + 1),
     );
-    let chunks: Vec<_> = sentence_chunks(&text, NonZeroUsize::new(target).unwrap()).collect();
-    assert_eq!(chunks.concat(), text);
+    let target = NonZeroUsize::new(target).unwrap();
     let rules = SentenceRules {
         additional_endings: "♪",
         ..Default::default()
     };
     for mode in MODES {
+        let chunks: Vec<_> = sentence_chunks_with_attribution(&text, target, mode.1).collect();
+        assert_eq!(chunks.concat(), text);
         let chunked: Vec<_> = chunks
             .iter()
             .flat_map(|chunk| ranges(&text, chunk, &rules, mode))
@@ -121,21 +124,16 @@ fn independent_chunks_emit_whole_document_ranges(tc: TestCase) {
         assert_eq!(chunked, ranges(&text, &text, &rules, mode));
         let mut offset = 0;
         let mut streamed = Vec::new();
-        read_sentence_chunks(
-            text.as_bytes(),
-            NonZeroUsize::new(target).unwrap(),
-            mode.1,
-            |part| {
-                assert_eq!(part, &text[offset..offset + part.len()]);
-                streamed.extend(
-                    ranges(part, part, &rules, mode)
-                        .into_iter()
-                        .map(|r| offset + r.start..offset + r.end),
-                );
-                offset += part.len();
-                Ok(())
-            },
-        )
+        read_sentence_chunks(text.as_bytes(), target, mode.1, |part| {
+            assert_eq!(part, &text[offset..offset + part.len()]);
+            streamed.extend(
+                ranges(part, part, &rules, mode)
+                    .into_iter()
+                    .map(|r| offset + r.start..offset + r.end),
+            );
+            offset += part.len();
+            Ok(())
+        })
         .unwrap();
         assert_eq!(offset, text.len());
         assert_eq!(streamed, chunked);

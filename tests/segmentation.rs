@@ -547,3 +547,29 @@ fn line_buffered_output_arrives_while_stdin_is_open() {
         reader.join().unwrap();
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn json_output_to_a_closed_pipe_exits_quietly() {
+    use std::io::{Write, pipe};
+    use std::process::{Command, Stdio};
+
+    let (reader, writer) = pipe().unwrap();
+    drop(reader);
+    let mut child = Command::new(env!("CARGO_BIN_EXE_ja-segmenter"))
+        .arg("--jsonl")
+        .stdin(Stdio::piped())
+        .stdout(writer)
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(&vec![b'x'; 128 * 1024])
+        .unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert_eq!(output.status.code(), Some(0));
+    assert!(output.stderr.is_empty());
+}

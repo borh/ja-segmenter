@@ -408,3 +408,23 @@ fn main() -> std::process::ExitCode {
     let _ = writeln!(io::stderr().lock(), "ja-segmenter: {message}");
     std::process::ExitCode::from(code)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sentence_spans_cross_four_gibibytes() {
+        let mut output = Vec::new();
+        write_sentences(
+            u64::from(u32::MAX) - 2,
+            "甲。乙。",
+            QuotePolicy::Split,
+            false,
+            Output::Spans,
+            &mut output,
+        )
+        .unwrap();
+        assert_eq!(output, b"4294967293\t4294967299\n4294967299\t4294967305\n");
+    }
+}
