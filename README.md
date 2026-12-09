@@ -44,9 +44,15 @@ printf '「帰る」\nと言った。次へ。' | nix run . -- sentences --join-
 
 Each pair of numbers is a UTF-8 byte range with an exclusive end. The first sentence includes the newline. The second sentence, `次へ。`, starts at byte 28.
 
+For shell pipelines, `--jsonl` writes one JSON string per segment, with embedded newlines escaped. It works with all three commands. Place it before `delimiters`, as in `ja-segmenter --jsonl delimiters '。'`. For sentences, choose either `--jsonl` for text or `--spans` for byte ranges. Both `--threads 4` and `--threads=4` preserve input order.
+
+Exit status is 0 on success (including when a downstream reader closes the pipe), 1 for input or I/O errors, and 2 for invalid arguments. Diagnostics go to stderr.
+
 The sentence command reads files and pipes in batches. A batch can grow to fit a physical line or a quotation with its reporting clauses. If the input contains invalid UTF-8, the command exits with an error. Earlier batches may already be on stdout. Use `--validate-first` to check the entire input before writing.
 
-Choose the paragraph mode that matches the source layout. The CLI prints a blank line between output paragraphs.
+For live input, use `--line-buffered` to flush each completed line while stdin stays open. With `--join-attribution`, a short quotation at the end of a line can delay output until its reporting clause ends or stdin closes.
+
+Choose the paragraph mode that matches the source layout. Plain text output separates paragraphs with a blank line.
 
 | Command | Paragraph boundary |
 |---|---|

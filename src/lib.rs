@@ -300,8 +300,18 @@ fn reverse_chars(line: &str, mut next: char, mut visit: impl FnMut(usize, char, 
 /// reproduces a single scan. A long line or reporting sequence can exceed the
 /// requested chunk size. Each returned slice borrows the original input.
 pub fn sentence_chunks(
+    text: &str,
+    target_bytes: std::num::NonZeroUsize,
+) -> impl Iterator<Item = &str> {
+    sentence_chunks_with_attribution(text, target_bytes, true)
+}
+
+/// With attribution disabled, any physical newline can separate two chunks.
+/// Enable attribution if the chunks will be scanned with `split_with_attribution`.
+pub fn sentence_chunks_with_attribution(
     mut text: &str,
     target_bytes: std::num::NonZeroUsize,
+    join_attribution: bool,
 ) -> impl Iterator<Item = &str> {
     std::iter::from_fn(move || {
         if text.is_empty() {
@@ -310,7 +320,7 @@ pub fn sentence_chunks(
         let target = target_bytes.get().min(text.len());
         let end = memchr_iter(b'\n', &text.as_bytes()[target..])
             .map(|offset| target + offset)
-            .find(|&i| !starts_reporting_line(&text[i + 1..]))
+            .find(|&i| !join_attribution || !starts_reporting_line(&text[i + 1..]))
             .unwrap_or(text.len());
         // Keep the newline on the right. Only byte zero of the original input
         // receives the special leading-punctuation rule.
@@ -346,10 +356,11 @@ pub fn read_sentence_chunks(
     let mut batch = Vec::new();
     let mut next_line = String::new();
     'batches: loop {
-        let wanted = target_bytes.get().saturating_sub(batch.len()).max(1);
-        let read = input.by_ref().take(wanted as u64).read_to_end(&mut batch)?;
-        if read < wanted {
-            break;
+        if batch.len() < target_bytes.get() || batch == b"\n" {
+            let wanted = target_bytes.get().saturating_sub(batch.len()).max(1);
+            if input.by_ref().take(wanted as u64).read_to_end(&mut batch)? < wanted {
+                break;
+            }
         }
         if !batch.ends_with(b"\n") {
             input.read_until(b'\n', &mut batch)?;

@@ -10,6 +10,7 @@ include = ["src/**", "tests/**", "Cargo.toml", "Cargo.lock", "README.md", "LICEN
 aho-corasick = "1"
 itoa = "1"
 memchr = "2"
+serde_json = "1"
 simdutf8 = "0.1.5"
 
 [dev-dependencies]

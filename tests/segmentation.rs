@@ -266,7 +266,7 @@ fn late_utf8_errors_preserve_only_previously_streamed_output() {
             .unwrap();
         child.stdin.take().unwrap().write_all(&input).unwrap();
         let result = child.wait_with_output().unwrap();
-        assert!(!result.status.success());
+        assert_eq!(result.status.code(), Some(1));
         assert!(String::from_utf8_lossy(&result.stderr).contains("valid UTF-8"));
         let expected = if validate_first { "" } else { "0\t524288\n" };
         assert_eq!(result.stdout, expected.as_bytes());
@@ -305,14 +305,17 @@ fn threaded_cli_preserves_attribution_text_and_global_offsets() {
     text.push('\n');
     text.push_str(&"b".repeat(half - report.len() - 1));
 
-    let output = |threads, spans, validate_first| {
+    let output = |threads, format: Option<&str>, validate_first, join| {
         let mut command = Command::new(env!("CARGO_BIN_EXE_ja-segmenter"));
-        command.args(["sentences", "--join-attribution", "--threads", threads]);
+        command.args(["sentences", threads]);
+        if join {
+            command.arg("--join-attribution");
+        }
         if validate_first {
             command.arg("--validate-first");
         }
-        if spans {
-            command.arg("--spans");
+        if let Some(format) = format {
+            command.arg(format);
         }
         let mut child = command
             .stdin(Stdio::piped())
@@ -328,11 +331,13 @@ fn threaded_cli_preserves_attribution_text_and_global_offsets() {
         assert!(result.status.success());
         result.stdout
     };
-    for spans in [false, true] {
-        let serial = output("1", spans, false);
-        assert!(!serial.is_empty());
-        assert_eq!(serial, output("2", spans, false));
-        assert_eq!(serial, output("2", spans, true));
+    for format in [None, Some("--spans"), Some("--jsonl")] {
+        for join in [false, true] {
+            let serial = output("--threads=1", format, false, join);
+            assert!(!serial.is_empty());
+            assert_eq!(serial, output("--threads=2", format, false, join));
+            assert_eq!(serial, output("--threads=2", format, true, join));
+        }
     }
 }
 
@@ -389,6 +394,53 @@ fn sentence_options_and_modes_work_without_the_command_name() {
 }
 
 #[test]
+fn json_lines_round_trip_segment_text() {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+
+    for (args, input, expected) in [
+        (
+            &["--threads", "2", "--jsonl", "--join-attribution"][..],
+            "「行く」\r\nと言った。次。",
+            &["「行く」\r\nと言った。", "次。"][..],
+        ),
+        (
+            &["paragraphs", "blank-line", "--jsonl"],
+            "a\"\t\\\0b\nc\n\nd",
+            &["a\"\t\\\0b\nc", "d"],
+        ),
+        (
+            &["--jsonl", "delimiters", "--jsonl"],
+            "a\nb--jsonlc",
+            &["a\nb--jsonl", "c"],
+        ),
+    ] {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_ja-segmenter"))
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(input.as_bytes())
+            .unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert!(output.status.success());
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        let records: Vec<String> = stdout
+            .strip_suffix('\n')
+            .unwrap()
+            .split('\n')
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(records, expected);
+    }
+}
+
+#[test]
 fn cli_help_and_argument_errors_use_separate_output_streams() {
     use std::process::Command;
     let cli = || Command::new(env!("CARGO_BIN_EXE_ja-segmenter"));
@@ -405,11 +457,21 @@ fn cli_help_and_argument_errors_use_separate_output_streams() {
     for (args, expected) in [
         (&["--threads"][..], "positive integer"),
         (&["--threads", "0"], "positive integer"),
+        (&["--threads="], "positive integer"),
+        (&["--threads=0"], "positive integer"),
+        (&["--threads=2", "--threads", "1"], "duplicate option"),
+        (&["--jsonl", "--spans"], "cannot be combined"),
+        (&["delimiters"], "at least one delimiter"),
+        (&["help", "other"], "unknown help topic"),
         (&["--spans", "--spans"], "duplicate option"),
+        (
+            &["--line-buffered", "--validate-first"],
+            "cannot be combined",
+        ),
         (&["paragraphs", "invalid"], "invalid"),
     ] {
         let result = cli().args(args).output().unwrap();
-        assert!(!result.status.success());
+        assert_eq!(result.status.code(), Some(2));
         assert!(result.stdout.is_empty());
         assert!(String::from_utf8_lossy(&result.stderr).contains(expected));
     }
@@ -424,6 +486,64 @@ fn non_utf8_arguments_produce_a_cli_error() {
         .arg(OsStr::from_bytes(b"\xff"))
         .output()
         .unwrap();
-    assert_eq!(result.status.code(), Some(1));
+    assert_eq!(result.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&result.stderr).contains("argument must be valid UTF-8"));
+}
+
+#[test]
+fn parallel_chunks_can_split_before_reporting_clauses_without_attribution() {
+    use ja_segmenter::{sentence_chunks, sentence_chunks_with_attribution};
+    use std::num::NonZeroUsize;
+
+    let text = "「行く」\nと言い「待つ」\nと答えた。";
+    let size = NonZeroUsize::MIN;
+    assert_eq!(sentence_chunks(text, size).collect::<Vec<_>>(), [text]);
+    assert_eq!(
+        sentence_chunks_with_attribution(text, size, false).collect::<Vec<_>>(),
+        ["「行く」", "\nと言い「待つ」", "\nと答えた。"]
+    );
+}
+
+#[test]
+fn line_buffered_output_arrives_while_stdin_is_open() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::process::{Command, Stdio};
+    use std::{sync::mpsc, thread, time::Duration};
+
+    for join in [false, true] {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_ja-segmenter"));
+        command.args(["--line-buffered", "--spans"]);
+        if join {
+            command.arg("--join-attribution");
+        }
+        let mut child = command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        let stdout = child.stdout.take().unwrap();
+        let (send, receive) = mpsc::channel();
+        let reader = thread::spawn(move || {
+            for line in BufReader::new(stdout).lines() {
+                send.send(line.unwrap()).unwrap();
+            }
+        });
+        let next = || receive.recv_timeout(Duration::from_secs(5)).unwrap();
+        stdin.write_all("甲。\n".as_bytes()).unwrap();
+        assert_eq!(next(), "0\t6");
+        stdin.write_all("「帰る」\n".as_bytes()).unwrap();
+        if join {
+            stdin.write_all("と言った。\n".as_bytes()).unwrap();
+            assert_eq!(next(), "7\t35");
+            stdin.write_all("「次」\r\n乙。\n".as_bytes()).unwrap();
+            assert_eq!(next(), "36\t45");
+            assert_eq!(next(), "47\t53");
+        } else {
+            assert_eq!(next(), "7\t19");
+        }
+        drop(stdin);
+        assert!(child.wait().unwrap().success());
+        reader.join().unwrap();
+    }
 }
